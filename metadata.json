@@ -1,0 +1,6 @@
+{
+  "name": "EXPORT_FLOW",
+  "description": "Sistema empresarial de gerenciamento completo de processos de exportação e comércio exterior com dashboard, timeline, controle financeiro FOB/CIF e insights analíticos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
