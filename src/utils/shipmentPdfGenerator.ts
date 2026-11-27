@@ -1,6 +1,8 @@
 import { jsPDF } from 'jspdf';
 import { ExportProcess, TransportModal, STATUS_CONFIGS } from '../types/exportProcess';
 import { formatIsoToBR } from '../components/common/DatePickerInput';
+import { resolveProcessFinancials } from '../domain/usecases/exportUseCases';
+import { formatOperationalDateTimeBR } from './dateUtils';
 
 const MODAL_LABELS: Record<TransportModal, string> = {
   MARITIMO: 'MARÍTIMO',
@@ -94,7 +96,7 @@ export function generateShipmentDetailsPdf(
   doc.setFontSize(8);
   doc.setTextColor(161, 161, 170);
   doc.text(
-    `Exportadora: ${process.empresa || 'Marlon Bonilha Ltda'}   |   Emitido em: ${new Date().toLocaleString('pt-BR')}`,
+    `Exportadora: ${process.empresa || 'Marlon Bonilha Ltda'}   |   Emitido em: ${formatOperationalDateTimeBR()}`,
     margin + 9,
     y + 22
   );
@@ -240,7 +242,8 @@ export function generateShipmentDetailsPdf(
 
   y += 2;
 
-  // --- SECTION 3: CARGA(S) & VALORAÇÃO FOB ---
+  // --- SECTION 3: CARGA(S) & VALORAÇÃO FOB / CIF ---
+  const fin = resolveProcessFinancials(process);
   drawSectionTitle('3. Carga(s) & Valoração Comercial');
   drawFieldRow([
     {
@@ -253,7 +256,22 @@ export function generateShipmentDetailsPdf(
     { label: 'Moeda da Operação', value: process.moeda || 'USD' },
     {
       label: 'Valor FOB Total',
-      value: formatMoney(process.valorFOB, process.moeda),
+      value: formatMoney(fin.valorFOB, process.moeda),
+      highlight: true,
+    },
+  ]);
+  drawFieldRow([
+    {
+      label: `Frete (${fin.freteRealizado !== undefined ? 'Realizado' : 'Estimado'})`,
+      value: formatMoney(fin.freteVigente, process.moeda),
+    },
+    {
+      label: `Seguro (${fin.seguroRealizado !== undefined ? 'Realizado' : 'Estimado'})`,
+      value: formatMoney(fin.seguroVigente, process.moeda),
+    },
+    {
+      label: `Valor CIF (${fin.hasRealizado ? 'Realizado' : 'Previsto'})`,
+      value: formatMoney(fin.valorCIFVigente, process.moeda),
       highlight: true,
     },
   ]);
@@ -351,6 +369,7 @@ function buildPrintableShipmentHtml(process: ExportProcess): string {
     minimumFractionDigits: 3,
     maximumFractionDigits: 3,
   })} kg`;
+  const fin = resolveProcessFinancials(process);
 
   const box = (label: string, val: string, highlight = false) => `
     <div class="box ${highlight ? 'highlight' : ''}">
@@ -391,7 +410,7 @@ function buildPrintableShipmentHtml(process: ExportProcess): string {
     <div>
       <div class="brand">PRO TORK <span>COMEX</span></div>
       <div class="subtitle">Modelo de Resumo e Detalhes do Embarque</div>
-      <div class="meta">Exportadora: ${escapeHtml(process.empresa || 'Marlon Bonilha Ltda')} &bull; Emitido em ${escapeHtml(new Date().toLocaleString('pt-BR'))}</div>
+      <div class="meta">Exportadora: ${escapeHtml(process.empresa || 'Marlon Bonilha Ltda')} &bull; Emitido em ${escapeHtml(formatOperationalDateTimeBR())}</div>
     </div>
     <div style="text-align: right;">
       <span class="id-badge">${escapeHtml(process.id)}</span>
@@ -436,7 +455,10 @@ function buildPrintableShipmentHtml(process: ExportProcess): string {
   <div class="grid-3">
     ${box('Incoterm', process.incoterm || 'FOB', true)}
     ${box('Moeda', process.moeda || 'USD')}
-    ${box('Valor FOB Total', formatMoney(process.valorFOB, process.moeda), true)}
+    ${box('Valor FOB Total', formatMoney(fin.valorFOB, process.moeda), true)}
+    ${box(`Frete (${fin.freteRealizado !== undefined ? 'Realizado' : 'Estimado'})`, formatMoney(fin.freteVigente, process.moeda))}
+    ${box(`Seguro (${fin.seguroRealizado !== undefined ? 'Realizado' : 'Estimado'})`, formatMoney(fin.seguroVigente, process.moeda))}
+    ${box(`Valor CIF (${fin.hasRealizado ? 'Realizado' : 'Previsto'})`, formatMoney(fin.valorCIFVigente, process.moeda), true)}
   </div>
 
   <div class="section-title">4. Deadlines &amp; Cronograma</div>

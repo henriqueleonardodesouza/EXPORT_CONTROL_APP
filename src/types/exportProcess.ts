@@ -160,7 +160,32 @@ export interface TimelineEvent {
   description: string;
   author: string;
   status: ProcessStatus;
-  type: 'STATUS_CHANGE' | 'DOCUMENT_UPLOAD' | 'NOTE' | 'LOGISTICS_UPDATE' | 'FINANCIAL_UPDATE';
+  type:
+    | 'STATUS_CHANGE'
+    | 'DOCUMENT_UPLOAD'
+    | 'NOTE'
+    | 'LOGISTICS_UPDATE'
+    | 'FINANCIAL_UPDATE'
+    | 'CHECKLIST_UPDATE';
+}
+
+export interface FinancialHistoryEntry {
+  id: string;
+  timestamp: string;
+  author: string;
+  kind: 'INICIAL' | 'ESTIMADO' | 'REALIZADO';
+  valorFOB: number;
+  freteEstimado: number;
+  seguroEstimado: number;
+  valorCIFEstimado: number;
+  freteRealizado?: number;
+  seguroRealizado?: number;
+  valorCIFRealizado?: number;
+  frete: number;
+  seguro: number;
+  valorCIF: number;
+  moeda: Currency;
+  observacao?: string;
 }
 
 export interface Attachment {
@@ -175,6 +200,7 @@ export interface Attachment {
 export interface ProformaFile {
   name: string;
   dataUrl: string;
+  blobId?: string;
   size?: string;
   uploadedAt?: string;
   saved?: boolean;
@@ -280,6 +306,26 @@ export const FILE_CATEGORIES: FileCategoryMeta[] = [
   },
 ];
 
+export type FileApprovalStatus = 'PENDENTE' | 'EM_ANALISE' | 'APROVADO' | 'REJEITADO';
+
+export const DOCUMENT_TYPES: string[] = [
+  'Proforma Invoice',
+  'Commercial Invoice',
+  'Packing List',
+  'NF-e / DANFE / XML',
+  'DU-E',
+  'LPCO',
+  'Booking',
+  'Bill of Lading (B/L)',
+  'AWB',
+  'CRT / MIC-DTA',
+  'Certificado de Origem',
+  'Certificado Sanitário / Laudo',
+  'Contrato / Pedido',
+  'Comprovante / Câmbio / SWIFT',
+  'E-mail / Outros',
+];
+
 export interface ProcessFileRecord {
   id: string;
   category: FileCategory;
@@ -288,7 +334,24 @@ export interface ProcessFileRecord {
   sizeBytes: number;
   sizeLabel: string;
   uploadedAt: string;
+  uploadedAtIso?: string; // YYYY-MM-DD
   uploadedBy: string;
+  docType?: string;
+  nfeNumber?: string;
+  dueNumber?: string;
+  blNumber?: string;
+  bookingNumber?: string;
+  expiresAt?: string; // YYYY-MM-DD
+  approvalStatus?: FileApprovalStatus;
+  approvedBy?: string;
+  approvedAt?: string;
+  versionNumber?: number;
+  versionGroupId?: string;
+  isSuperseded?: boolean;
+  replacesFileId?: string;
+  replacedByFileId?: string;
+  replacedAt?: string;
+  replacedBy?: string;
   notes?: string;
   blobId?: string;
   dataUrl?: string;
@@ -319,19 +382,29 @@ export interface ExportProcess {
   peso: number; // in Kg
   volume?: number; // in m3
   valorFOB: number; // USD
-  valorCIF: number; // USD
-  frete?: number; // USD
-  seguro?: number; // USD
+  valorCIF: number; // USD (vigente: realizado se informado, senão estimado)
+  frete?: number; // USD (vigente)
+  seguro?: number; // USD (vigente)
+  freteEstimado?: number;
+  seguroEstimado?: number;
+  valorCIFEstimado?: number;
+  freteRealizado?: number;
+  seguroRealizado?: number;
+  valorCIFRealizado?: number;
+  historicoFinanceiro?: FinancialHistoryEntry[];
   moeda: Currency;
   despachante: string;
   forwarder: string;
   transportadora?: string;
   abertura: string; // YYYY-MM-DD
   horaAbertura?: string; // HH:mm
-  embarque: string; // YYYY-MM-DD
+  embarque: string; // YYYY-MM-DD (Deadline Draft)
   horaEmbarque?: string; // HH:mm
-  previsao: string; // YYYY-MM-DD
+  previsao: string; // YYYY-MM-DD (Deadline Carga)
   horaPrevisao?: string; // HH:mm
+  previsaoEmbarque?: string; // YYYY-MM-DD (Data prevista de embarque preservada)
+  dataEmbarqueEfetiva?: string; // YYYY-MM-DD (Data efetiva/confirmada do embarque)
+  horaEmbarqueEfetiva?: string; // HH:mm
   conclusao?: string; // YYYY-MM-DD
   cargas?: string;
   booking?: string;
@@ -364,7 +437,16 @@ export interface ProcessFilter {
   incoterm: string; // 'ALL' or Incoterm
   responsavel: string;
   modal: string; // 'ALL' or TransportModal
-  deadlineFilter?: 'ALL' | 'COM_PRAZO' | 'ATRASADOS' | 'PROXIMOS_7D' | 'SEM_PRAZO';
+  deadlineFilter?:
+    | 'ALL'
+    | 'COM_PRAZO'
+    | 'ATRASADOS'
+    | 'HOJE'
+    | 'PROXIMOS_7D'
+    | 'PROXIMOS_30D'
+    | 'SEM_PRAZO';
+  embarqueFrom?: string;
+  embarqueTo?: string;
   pendencyFilter?: 'ALL' | 'COM_PENDENCIAS' | 'SEM_PENDENCIAS' | 'TAREFAS_ATRASADAS';
   onlyAlerts?: boolean;
   dateFrom: string;
@@ -392,6 +474,15 @@ export interface KPIStats {
   emAtraso: number;
   valorFOBTotal: number;
   valorCIFTotal: number;
+  freteTotal: number;
+  seguroTotal: number;
+  freteEstimadoTotal: number;
+  seguroEstimadoTotal: number;
+  valorCIFEstimadoTotal: number;
+  freteRealizadoTotal: number;
+  seguroRealizadoTotal: number;
+  valorCIFRealizadoTotal: number;
+  processosComRealizado: number;
   tempoMedioDias: number;
   clientesAtivos: number;
   paisesAtendidos: number;

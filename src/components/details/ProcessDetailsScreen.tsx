@@ -15,8 +15,10 @@ import { ShipmentPrintModal } from './ShipmentPrintModal';
 import { ProcessChecklistPanel, ChecklistTemplatesModal } from '../process/ChecklistManager';
 import { ProcessFilesPanel } from '../files/ProcessFilesPanel';
 import { formatIsoToBR } from '../common/DatePickerInput';
-import { downloadProformaPdf } from '../../utils/pdfDownload';
+import { resolveProcessFinancials } from '../../domain/usecases/exportUseCases';
+import { downloadProformaRecord } from '../../utils/pdfDownload';
 import { generateShipmentDetailsPdf } from '../../utils/shipmentPdfGenerator';
+import { formatOperationalDateTimeBR } from '../../utils/dateUtils';
 import {
   ArrowLeft,
   Edit3,
@@ -36,6 +38,7 @@ import {
   FileDown,
   ListChecks,
   FolderOpen,
+  History,
 } from 'lucide-react';
 
 interface ProcessDetailsScreenProps {
@@ -57,6 +60,12 @@ interface ProcessDetailsScreenProps {
   onApplyChecklistTemplate: (processId: string, templateId: string, mode: 'replace' | 'merge') => void;
   onAddProcessFile: (processId: string, fileRecord: ProcessFileRecord) => void;
   onUpdateProcessFileCategory: (processId: string, fileId: string, category: FileCategory) => void;
+  onUpdateProcessFile?: (processId: string, fileId: string, patch: Partial<ProcessFileRecord>) => void;
+  onReplaceProcessFileVersion?: (
+    processId: string,
+    targetFileId: string,
+    newFile: ProcessFileRecord
+  ) => void;
   onDeleteProcessFile: (processId: string, fileId: string) => void;
 }
 
@@ -76,6 +85,8 @@ export const ProcessDetailsScreen: React.FC<ProcessDetailsScreenProps> = ({
   onApplyChecklistTemplate,
   onAddProcessFile,
   onUpdateProcessFileCategory,
+  onUpdateProcessFile,
+  onReplaceProcessFileVersion,
   onDeleteProcessFile,
 }) => {
   const [activeSection, setActiveSection] = useState<
@@ -182,7 +193,7 @@ export const ProcessDetailsScreen: React.FC<ProcessDetailsScreenProps> = ({
             { id: 'geral', label: 'Informações Gerais', icon: Building2 },
             { id: 'checklist', label: `Checklist (${doneCount}/${checklist.length})`, icon: ListChecks },
             { id: 'arquivos', label: `Arquivos (${filesCount})`, icon: FolderOpen },
-            { id: 'financeiro', label: 'Dados Financeiros (FOB)', icon: DollarSign },
+            { id: 'financeiro', label: 'Dados Financeiros (FOB / CIF)', icon: DollarSign },
             { id: 'logistica', label: 'Logística & Modais', icon: Ship },
             { id: 'documentos', label: `Docs. Lista (${process.documentacao?.length || 0})`, icon: FileText },
             { id: 'timeline', label: `Timeline (${process.timeline?.length || 0})`, icon: Clock },
@@ -270,7 +281,7 @@ export const ProcessDetailsScreen: React.FC<ProcessDetailsScreenProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => downloadProformaPdf(process.proforma!.name, process.proforma!.dataUrl)}
+                        onClick={() => void downloadProformaRecord(process.proforma!, process.id)}
                         className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer shrink-0 transition-colors"
                       >
                         <Download className="w-3.5 h-3.5" />
@@ -353,38 +364,245 @@ export const ProcessDetailsScreen: React.FC<ProcessDetailsScreenProps> = ({
               activeUserName={activeUserName}
               onAddFile={onAddProcessFile}
               onUpdateFileCategory={onUpdateProcessFileCategory}
+              onUpdateFile={onUpdateProcessFile}
+              onReplaceFileVersion={onReplaceProcessFileVersion}
               onDeleteFile={onDeleteProcessFile}
             />
           )}
 
           {/* SECTION 2: DADOS FINANCEIROS */}
-          {activeSection === 'financeiro' && (
-            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-6 animate-fadeIn">
-              <div className="border-b border-slate-100 pb-3">
-                <h3 className="text-base font-bold text-slate-900">Composição de Preço e Termos (Incoterms)</h3>
-                <p className="text-xs text-slate-500">Valor FOB pela moeda e termo internacional informados</p>
-              </div>
+          {activeSection === 'financeiro' && (() => {
+            const fin = resolveProcessFinancials(process);
+            const desvioFrete =
+              fin.freteRealizado !== undefined ? fin.freteRealizado - fin.freteEstimado : null;
+            const desvioSeguro =
+              fin.seguroRealizado !== undefined ? fin.seguroRealizado - fin.seguroEstimado : null;
+            const desvioCIF =
+              fin.valorCIFRealizado !== undefined
+                ? fin.valorCIFRealizado - fin.valorCIFEstimado
+                : null;
+            const historyList = process.historicoFinanceiro || [];
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-100 space-y-1 sm:col-span-2">
-                  <span className="text-xs font-bold uppercase text-indigo-600">Valor FOB (Free On Board)</span>
-                  <p className="text-2xl font-extrabold text-indigo-950">{formatMoney(process.valorFOB)}</p>
-                  <p className="text-[11px] text-indigo-700">Valor da operação pela taxa e moeda informadas</p>
+            return (
+              <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-6 animate-fadeIn">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">
+                      Composição de Preço, Frete, Seguro &amp; CIF
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Diferenciação entre valores previstos (estimados) e realizados, com histórico preservado
+                    </p>
+                  </div>
+                  <span
+                    className={`px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider self-start sm:self-auto ${
+                      fin.hasRealizado
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {fin.hasRealizado ? 'Com Custos Realizados' : 'Somente Estimado'}
+                  </span>
                 </div>
 
-                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                  <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400">Incoterm</span>
-                    <p className="text-lg font-extrabold text-slate-900">{process.incoterm}</p>
+                {/* Top KPIs */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-100 space-y-1">
+                    <span className="text-[11px] font-bold uppercase text-indigo-600">
+                      Valor FOB
+                    </span>
+                    <p className="text-2xl font-extrabold text-indigo-950 tabular-nums">
+                      {formatMoney(fin.valorFOB)}
+                    </p>
+                    <p className="text-[11px] text-indigo-700">Mercadoria no embarque</p>
                   </div>
-                  <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400">Moeda</span>
-                    <p className="text-sm font-bold text-slate-800">{process.moeda}</p>
+
+                  <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-1">
+                    <span className="text-[11px] font-bold uppercase text-emerald-700">
+                      Valor CIF Vigente ({fin.hasRealizado ? 'Realizado' : 'Previsto'})
+                    </span>
+                    <p className="text-2xl font-extrabold text-emerald-950 tabular-nums">
+                      {formatMoney(fin.valorCIFVigente)}
+                    </p>
+                    <p className="text-[11px] text-emerald-700">
+                      FOB + Frete ({formatMoney(fin.freteVigente)}) + Seguro ({formatMoney(fin.seguroVigente)})
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400">Incoterm</span>
+                      <p className="text-lg font-extrabold text-slate-900">{process.incoterm}</p>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400">Moeda</span>
+                      <p className="text-sm font-bold text-slate-800">{process.moeda}</p>
+                    </div>
                   </div>
                 </div>
+
+                {/* Previsto vs Realizado Comparison Table */}
+                <div className="rounded-xl border border-slate-200 overflow-hidden">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold border-b border-slate-200">
+                      <tr>
+                        <th className="px-4 py-3">Componente</th>
+                        <th className="px-4 py-3 text-right">Previsto (Estimado)</th>
+                        <th className="px-4 py-3 text-right">Realizado (Efetivo)</th>
+                        <th className="px-4 py-3 text-right">Desvio</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-semibold text-slate-800">
+                      <tr>
+                        <td className="px-4 py-3">Frete Internacional</td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          {formatMoney(fin.freteEstimado)}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums text-emerald-700">
+                          {fin.freteRealizado !== undefined
+                            ? formatMoney(fin.freteRealizado)
+                            : 'Pendente'}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          {desvioFrete !== null ? (
+                            <span
+                              className={
+                                desvioFrete > 0
+                                  ? 'text-rose-600'
+                                  : desvioFrete < 0
+                                  ? 'text-emerald-600'
+                                  : 'text-slate-500'
+                              }
+                            >
+                              {desvioFrete > 0 ? '+' : ''}
+                              {formatMoney(desvioFrete)}
+                            </span>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="px-4 py-3">Seguro Internacional</td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          {formatMoney(fin.seguroEstimado)}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums text-emerald-700">
+                          {fin.seguroRealizado !== undefined
+                            ? formatMoney(fin.seguroRealizado)
+                            : 'Pendente'}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          {desvioSeguro !== null ? (
+                            <span
+                              className={
+                                desvioSeguro > 0
+                                  ? 'text-rose-600'
+                                  : desvioSeguro < 0
+                                  ? 'text-emerald-600'
+                                  : 'text-slate-500'
+                              }
+                            >
+                              {desvioSeguro > 0 ? '+' : ''}
+                              {formatMoney(desvioSeguro)}
+                            </span>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                      </tr>
+                      <tr className="bg-slate-50/80 font-extrabold text-slate-900">
+                        <td className="px-4 py-3">Valor CIF Total (FOB + Frete + Seguro)</td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          {formatMoney(fin.valorCIFEstimado)}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums text-emerald-700">
+                          {fin.valorCIFRealizado !== undefined
+                            ? formatMoney(fin.valorCIFRealizado)
+                            : 'Pendente'}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          {desvioCIF !== null ? (
+                            <span
+                              className={
+                                desvioCIF > 0
+                                  ? 'text-rose-600'
+                                  : desvioCIF < 0
+                                  ? 'text-emerald-600'
+                                  : 'text-slate-500'
+                              }
+                            >
+                              {desvioCIF > 0 ? '+' : ''}
+                              {formatMoney(desvioCIF)}
+                            </span>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Histórico Financeiro */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                      <History className="w-4 h-4 text-indigo-600" />
+                      <span>Histórico de Alterações Financeiras ({historyList.length})</span>
+                    </h4>
+                  </div>
+
+                  {historyList.length > 0 ? (
+                    <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/50">
+                      {historyList.map((entry) => (
+                        <div key={entry.id} className="p-3.5 text-xs space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                  entry.kind === 'REALIZADO'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : entry.kind === 'INICIAL'
+                                    ? 'bg-slate-200 text-slate-700'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {entry.kind}
+                              </span>
+                              <span className="font-bold text-slate-900">{entry.author}</span>
+                            </div>
+                            <span className="text-[11px] text-slate-500 font-mono">
+                              {formatOperationalDateTimeBR(entry.timestamp)}
+                            </span>
+                          </div>
+                          <p className="text-slate-700 tabular-nums">
+                            FOB: <strong>{formatMoney(entry.valorFOB)}</strong> • Frete Est.:{' '}
+                            {formatMoney(entry.freteEstimado)}
+                            {entry.freteRealizado !== undefined
+                              ? ` / Real.: ${formatMoney(entry.freteRealizado)}`
+                              : ''}{' '}
+                            • Seguro Est.: {formatMoney(entry.seguroEstimado)}
+                            {entry.seguroRealizado !== undefined
+                              ? ` / Real.: ${formatMoney(entry.seguroRealizado)}`
+                              : ''}{' '}
+                            • CIF: <strong className="text-indigo-700">{formatMoney(entry.valorCIF)}</strong>
+                          </p>
+                          {entry.observacao && (
+                            <p className="text-[11px] text-slate-500 italic">{entry.observacao}</p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-400 italic">
+                      Nenhuma alteração financeira posterior registrada até o momento. Atualizações futuras serão registradas aqui sem perder os valores anteriores.
+                    </p>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* SECTION 3: LOGÍSTICA */}
           {activeSection === 'logistica' && (
@@ -510,19 +728,37 @@ export const ProcessDetailsScreen: React.FC<ProcessDetailsScreenProps> = ({
               </div>
 
               <div className="relative pl-6 space-y-6 before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200">
-                {process.timeline && process.timeline.map((evt, idx) => (
-                  <div key={evt.id || idx} className="relative group">
-                    <div className="absolute -left-6 top-1 w-5 h-5 rounded-full bg-indigo-600 border-4 border-white shadow-xs" />
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-extrabold text-slate-900">{evt.title}</span>
-                        <span className="text-[11px] text-slate-400">{evt.timestamp}</span>
+                {process.timeline && process.timeline.map((evt, idx) => {
+                  const badgeMeta: Record<string, { label: string; badgeClass: string; dotClass: string }> = {
+                    CHECKLIST_UPDATE: { label: 'Checklist', badgeClass: 'bg-amber-100 text-amber-800', dotClass: 'bg-amber-500' },
+                    FINANCIAL_UPDATE: { label: 'Financeiro', badgeClass: 'bg-emerald-100 text-emerald-800', dotClass: 'bg-emerald-600' },
+                    DOCUMENT_UPLOAD: { label: 'Documentos', badgeClass: 'bg-sky-100 text-sky-800', dotClass: 'bg-sky-600' },
+                    STATUS_CHANGE: { label: 'Etapa', badgeClass: 'bg-indigo-100 text-indigo-800', dotClass: 'bg-indigo-600' },
+                    LOGISTICS_UPDATE: { label: 'Logística', badgeClass: 'bg-purple-100 text-purple-800', dotClass: 'bg-purple-600' },
+                    NOTE: { label: 'Registro', badgeClass: 'bg-slate-200 text-slate-700', dotClass: 'bg-slate-500' },
+                  };
+                  const meta = badgeMeta[evt.type] || badgeMeta.NOTE;
+                  return (
+                    <div key={evt.id || idx} className="relative group">
+                      <div className={`absolute -left-6 top-1 w-5 h-5 rounded-full ${meta.dotClass} border-4 border-white shadow-xs`} />
+                      <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${meta.badgeClass}`}>
+                              {meta.label}
+                            </span>
+                            <span className="font-extrabold text-slate-900">{evt.title}</span>
+                          </div>
+                          <span className="text-[11px] text-slate-400 font-mono">
+                            {formatOperationalDateTimeBR(evt.timestamp)}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600">{evt.description}</p>
+                        <p className="text-[10px] text-slate-400 pt-1">Autor: {evt.author}</p>
                       </div>
-                      <p className="text-xs text-slate-600">{evt.description}</p>
-                      <p className="text-[10px] text-slate-400 pt-1">Autor: {evt.author}</p>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -648,6 +884,27 @@ export const ProcessDetailsScreen: React.FC<ProcessDetailsScreenProps> = ({
               <div className="flex items-center justify-between p-2.5 rounded-lg bg-slate-50">
                 <span className="text-slate-500 font-medium">Data da Instrução:</span>
                 <span className="font-bold text-slate-900">{formatIsoToBR(process.dataInstrucao)}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between p-2.5 rounded-lg bg-sky-50 border border-sky-100">
+              <span className="text-sky-700 font-semibold">Previsão de Embarque:</span>
+              <span className="font-bold text-sky-900">
+                {process.previsaoEmbarque
+                  ? formatIsoToBR(process.previsaoEmbarque)
+                  : process.embarque || process.previsao
+                  ? `${formatIsoToBR(process.embarque || process.previsao)} (via deadline)`
+                  : 'A definir'}
+              </span>
+            </div>
+
+            {process.dataEmbarqueEfetiva && (
+              <div className="flex items-center justify-between p-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
+                <span className="text-emerald-700 font-semibold">Embarque Confirmado (Efetivo):</span>
+                <span className="font-bold text-emerald-900">
+                  {formatIsoToBR(process.dataEmbarqueEfetiva)}
+                  {process.horaEmbarqueEfetiva ? ` • ${process.horaEmbarqueEfetiva}` : ''}
+                </span>
               </div>
             )}
 

@@ -21,7 +21,8 @@
       ]
     },
     "allowImportingTsExtensions": true,
-    "types": ["vite/client", "vite-plugin-pwa/client"],
+    "resolveJsonModule": true,
+    "types": ["node", "vite/client", "vite-plugin-pwa/client"],
     "noEmit": true
   }
 }

@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { ExportProcess, STATUS_CONFIGS, TransportModal } from '../../types/exportProcess';
 import { formatIsoToBR } from '../common/DatePickerInput';
+import { resolveProcessFinancials } from '../../domain/usecases/exportUseCases';
 import {
   generateShipmentDetailsPdf,
   printShipmentDetails,
 } from '../../utils/shipmentPdfGenerator';
+import { formatOperationalDateTimeBR } from '../../utils/dateUtils';
 import { X, FileDown, Printer, Info } from 'lucide-react';
 
 interface ShipmentPrintModalProps {
@@ -188,7 +190,7 @@ export const ShipmentPrintModal: React.FC<ShipmentPrintModalProps> = ({
               </p>
               <p className="text-[11px] text-zinc-400">
                 Exportadora: {process.empresa || 'Marlon Bonilha Ltda'} • Emitido em{' '}
-                {new Date().toLocaleString('pt-BR')}
+                {formatOperationalDateTimeBR()}
               </p>
             </div>
 
@@ -310,18 +312,53 @@ export const ShipmentPrintModal: React.FC<ShipmentPrintModalProps> = ({
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200">
-                <span className="block text-[10px] font-bold uppercase text-slate-500">Incoterm</span>
-                <span className="font-bold text-slate-900">{process.incoterm}</span>
-              </div>
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                <span className="block text-[10px] font-bold uppercase text-slate-500">Moeda</span>
-                <span className="font-bold text-slate-900">{process.moeda}</span>
-              </div>
-              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200">
-                <span className="block text-[10px] font-bold uppercase text-slate-500">Valor FOB Total</span>
-                <span className="font-black text-slate-900">{formatMoney(process.valorFOB, process.moeda)}</span>
-              </div>
+              {(() => {
+                const fin = resolveProcessFinancials(process);
+                return (
+                  <>
+                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-200">
+                      <span className="block text-[10px] font-bold uppercase text-slate-500">Incoterm</span>
+                      <span className="font-bold text-slate-900">{process.incoterm}</span>
+                    </div>
+                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                      <span className="block text-[10px] font-bold uppercase text-slate-500">Moeda</span>
+                      <span className="font-bold text-slate-900">{process.moeda}</span>
+                    </div>
+                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-200">
+                      <span className="block text-[10px] font-bold uppercase text-slate-500">Valor FOB Total</span>
+                      <span className="font-black text-slate-900">{formatMoney(fin.valorFOB, process.moeda)}</span>
+                    </div>
+                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                      <span className="block text-[10px] font-bold uppercase text-slate-500">
+                        Frete ({fin.freteRealizado !== undefined ? 'Realizado' : 'Estimado'})
+                      </span>
+                      <span className="font-bold text-slate-900">
+                        {formatMoney(fin.freteVigente, process.moeda)}
+                        {fin.freteRealizado !== undefined && fin.freteEstimado !== fin.freteRealizado
+                          ? ` (Prev.: ${formatMoney(fin.freteEstimado, process.moeda)})`
+                          : ''}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                      <span className="block text-[10px] font-bold uppercase text-slate-500">
+                        Seguro ({fin.seguroRealizado !== undefined ? 'Realizado' : 'Estimado'})
+                      </span>
+                      <span className="font-bold text-slate-900">
+                        {formatMoney(fin.seguroVigente, process.moeda)}
+                        {fin.seguroRealizado !== undefined && fin.seguroEstimado !== fin.seguroRealizado
+                          ? ` (Prev.: ${formatMoney(fin.seguroEstimado, process.moeda)})`
+                          : ''}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-200">
+                      <span className="block text-[10px] font-bold uppercase text-slate-500">
+                        Valor CIF ({fin.hasRealizado ? 'Realizado' : 'Previsto'})
+                      </span>
+                      <span className="font-black text-slate-900">{formatMoney(fin.valorCIFVigente, process.moeda)}</span>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           </section>
 

@@ -132,3 +132,94 @@ export const FormattedNumberInput: React.FC<FormattedNumberInputProps> = ({
     />
   );
 };
+
+interface OptionalFormattedNumberInputProps {
+  value: number | undefined;
+  onChange: (value: number | undefined) => void;
+  decimals: number;
+  placeholder?: string;
+  className?: string;
+}
+
+export const OptionalFormattedNumberInput: React.FC<OptionalFormattedNumberInputProps> = ({
+  value,
+  onChange,
+  decimals,
+  placeholder,
+  className = '',
+}) => {
+  const [isFocused, setIsFocused] = useState(false);
+  const [displayValue, setDisplayValue] = useState<string>(() =>
+    value === undefined || value === null ? '' : formatPtBrNumber(value, decimals)
+  );
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!isFocused) {
+      setDisplayValue(
+        value === undefined || value === null ? '' : formatPtBrNumber(value, decimals)
+      );
+    }
+  }, [value, decimals, isFocused]);
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    const stripped = raw.replace(/\./g, '').replace(/[^0-9,]/g, '');
+
+    if (!stripped) {
+      setDisplayValue('');
+      onChange(undefined);
+      return;
+    }
+
+    const cursorPos = e.target.selectionStart ?? raw.length;
+    let sigBefore = 0;
+    for (let i = 0; i < cursorPos; i++) {
+      if (/[0-9,]/.test(raw[i])) {
+        sigBefore++;
+      }
+    }
+
+    const { formatted, numeric } = formatLivePtBr(raw, decimals);
+    setDisplayValue(formatted);
+    onChange(numeric);
+
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el || document.activeElement !== el) return;
+      let seen = 0;
+      let nextPos = formatted.length;
+      for (let i = 0; i < formatted.length; i++) {
+        if (/[0-9,]/.test(formatted[i])) {
+          seen++;
+        }
+        if (seen >= sigBefore) {
+          nextPos = sigBefore === 0 ? 0 : i + 1;
+          break;
+        }
+      }
+      if (sigBefore === 0) nextPos = 0;
+      el.setSelectionRange(nextPos, nextPos);
+    });
+  };
+
+  return (
+    <input
+      ref={inputRef}
+      type="text"
+      inputMode="decimal"
+      value={displayValue}
+      onChange={handleChange}
+      onFocus={() => setIsFocused(true)}
+      onBlur={() => {
+        setIsFocused(false);
+        setDisplayValue(
+          value === undefined || value === null ? '' : formatPtBrNumber(value, decimals)
+        );
+      }}
+      placeholder={placeholder}
+      className={className}
+    />
+  );
+};
+

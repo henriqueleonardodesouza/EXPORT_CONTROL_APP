@@ -3,6 +3,7 @@ import { ExportProcess, Currency } from '../../types/exportProcess';
 import { getLocalTodayIso, getProcessAlertInfo } from '../../domain/usecases/exportUseCases';
 import { StatusBadge, IncotermBadge, ModalBadge } from '../common/Badge';
 import { formatIsoToBR } from '../common/DatePickerInput';
+import { diffOperationalCalendarDays } from '../../utils/dateUtils';
 import {
   MapPin,
   CalendarClock,
@@ -39,10 +40,7 @@ function getDeadlineStatus(dateStr: string | undefined, status: string) {
   }
   const isFinished = status === 'FINALIZADO' || status === 'CANCELADO';
   const todayStr = getLocalTodayIso();
-  const diffDays = Math.round(
-    (new Date(`${dateStr}T00:00:00`).getTime() - new Date(`${todayStr}T00:00:00`).getTime()) /
-      86400000
-  );
+  const diffDays = diffOperationalCalendarDays(todayStr, dateStr);
   return {
     text: formatIsoToBR(dateStr),
     isOverdue: !isFinished && diffDays < 0,

@@ -1,3 +1,6 @@
+import { ProformaFile } from '../types/exportProcess';
+import { resolveProformaDataUrl } from '../data/storage/FileBlobStore';
+
 export function downloadProformaPdf(fileName: string, dataUrl: string): void {
   if (!dataUrl) return;
 
@@ -32,4 +35,14 @@ export function downloadProformaPdf(fileName: string, dataUrl: string): void {
   } catch (err) {
     console.error('Erro ao baixar PDF:', err);
   }
+}
+
+export async function downloadProformaRecord(
+  proforma: ProformaFile,
+  processId?: string
+): Promise<boolean> {
+  const dataUrl = await resolveProformaDataUrl(proforma, processId);
+  if (!dataUrl) return false;
+  downloadProformaPdf(proforma.name, dataUrl);
+  return true;
 }

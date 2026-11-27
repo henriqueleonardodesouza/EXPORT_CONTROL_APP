@@ -114,6 +114,69 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
         />
       </div>
 
+      {/* Consolidação CIF, Frete & Seguro (Previsto vs Realizado) */}
+      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">
+              Indicadores de Valoração CIF, Frete e Seguro (Previsto vs. Realizado)
+            </h3>
+            <p className="text-xs text-slate-500">
+              Consolidado de operações não canceladas ({kpis.processosComRealizado} processo(s) com custos realizados lançados)
+            </p>
+          </div>
+          <span className="text-xs font-bold text-indigo-700 bg-indigo-50 px-3 py-1 rounded-full self-start sm:self-auto">
+            CIF Vigente Total: {formatMoney(kpis.valorCIFTotal)}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+            <span className="text-[10px] font-bold uppercase text-slate-500">Valor FOB Total</span>
+            <p className="text-lg font-extrabold text-slate-900 tabular-nums">
+              {formatMoney(kpis.valorFOBTotal)}
+            </p>
+            <p className="text-[11px] text-slate-500">Base de mercadorias</p>
+          </div>
+
+          <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
+            <span className="text-[10px] font-bold uppercase text-amber-700">
+              Frete Internacional (Vigente)
+            </span>
+            <p className="text-lg font-extrabold text-amber-950 tabular-nums">
+              {formatMoney(kpis.freteTotal)}
+            </p>
+            <p className="text-[11px] text-amber-800 tabular-nums">
+              Previsto: {formatMoney(kpis.freteEstimadoTotal)}
+            </p>
+          </div>
+
+          <div className="p-4 rounded-xl bg-sky-50 border border-sky-200 space-y-1">
+            <span className="text-[10px] font-bold uppercase text-sky-700">
+              Seguro Internacional (Vigente)
+            </span>
+            <p className="text-lg font-extrabold text-sky-950 tabular-nums">
+              {formatMoney(kpis.seguroTotal)}
+            </p>
+            <p className="text-[11px] text-sky-800 tabular-nums">
+              Previsto: {formatMoney(kpis.seguroEstimadoTotal)}
+            </p>
+          </div>
+
+          <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1">
+            <span className="text-[10px] font-bold uppercase text-emerald-700">
+              Valor CIF Total (FOB + Frete + Seguro)
+            </span>
+            <p className="text-lg font-extrabold text-emerald-950 tabular-nums">
+              {formatMoney(kpis.valorCIFTotal)}
+            </p>
+            <p className="text-[11px] text-emerald-800 tabular-nums">
+              CIF Previsto: {formatMoney(kpis.valorCIFEstimadoTotal)}
+            </p>
+          </div>
+        </div>
+      </div>
+
       {/* Charts Grid 1: Top Clientes + Top Países */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Top Clients Bar Chart */}

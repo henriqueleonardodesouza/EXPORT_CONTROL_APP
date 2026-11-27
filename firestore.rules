@@ -1,0 +1,503 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =====================================================
+    // Global Helpers
+    // =====================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'export04@protork.com'
+      );
+    }
+
+    function isTeamMember() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        isAdmin()
+      );
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidOptionalNumber(data, key) {
+      return !(key in data) || ((data[key] is int || data[key] is float) && data[key] >= 0);
+    }
+
+    function isValidOptionalMapList(data, key, maxLen) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxLen &&
+        (data[key].size() == 0 || data[key][0] is map)
+      );
+    }
+
+    // =====================================================
+    // Validation Blueprints
+    // =====================================================
+    function isValidUserPublic(data) {
+      return data.keys().hasAll([
+        'id', 'uid', 'name', 'role', 'avatarBg', 'workspaceId',
+        'active', 'createdAt', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'uid', 'name', 'role', 'avatarBg', 'avatarUrl', 'workspaceId',
+        'active', 'createdAt', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.uid) &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+      data.role is string && data.role.size() >= 1 && data.role.size() <= 80 &&
+      data.avatarBg is string && data.avatarBg.size() >= 1 && data.avatarBg.size() <= 40 &&
+      isValidOptionalString(data, 'avatarUrl', 2000) &&
+      data.workspaceId == 'protork-comex' &&
+      data.active is bool &&
+      data.createdAt is string && data.createdAt.size() <= 40 &&
+      data.updatedAt is string && data.updatedAt.size() <= 40 &&
+      data.serverCreatedAt is timestamp &&
+      data.serverUpdatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'email', 'workspaceId', 'updatedAt', 'serverUpdatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'workspaceId', 'updatedAt', 'serverUpdatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.workspaceId == 'protork-comex' &&
+        data.updatedAt is string && data.updatedAt.size() <= 40 &&
+        data.serverUpdatedAt is timestamp;
+    }
+
+    function isValidAdminGrant(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'grantedAt', 'serverCreatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'grantedBy', 'grantedAt', 'serverCreatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+        data.grantedAt is string && data.grantedAt.size() <= 40 &&
+        data.serverCreatedAt is timestamp;
+    }
+
+    function isValidProformaField(data) {
+      return !('proforma' in data) || (
+        data.proforma is map &&
+        data.proforma.keys().hasAll(['name']) &&
+        data.proforma.keys().hasOnly(['name', 'dataUrl', 'blobId', 'size', 'uploadedAt', 'saved']) &&
+        data.proforma.name is string && data.proforma.name.size() >= 1 && data.proforma.name.size() <= 240 &&
+        (!('dataUrl' in data.proforma) || (data.proforma.dataUrl is string && data.proforma.dataUrl.size() <= 120000)) &&
+        (!('blobId' in data.proforma) || (data.proforma.blobId is string && data.proforma.blobId.size() <= 128)) &&
+        (!('size' in data.proforma) || (data.proforma.size is string && data.proforma.size.size() <= 40)) &&
+        (!('uploadedAt' in data.proforma) || (data.proforma.uploadedAt is string && data.proforma.uploadedAt.size() <= 40)) &&
+        (!('saved' in data.proforma) || data.proforma.saved is bool)
+      );
+    }
+
+    function isValidExportProcess(data) {
+      return data.keys().hasAll([
+        'id', 'uuid', 'workspaceId', 'createdByUid', 'cliente', 'empresa',
+        'paisDestino', 'modal', 'incoterm', 'responsavel', 'status',
+        'peso', 'valorFOB', 'valorCIF', 'moeda', 'abertura',
+        'createdAt', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'uuid', 'workspaceId', 'createdByUid', 'updatedByUid',
+        'cliente', 'pais', 'nomeContato', 'numeroContato', 'emailContato',
+        'empresa', 'produto', 'descricao', 'proforma',
+        'paisDestino', 'portoOrigem', 'portoDestino', 'portoEmbarque',
+        'modal', 'incoterm', 'responsavel', 'criadoPor', 'atualizadoPor',
+        'status', 'quantidade', 'peso', 'volume', 'valorFOB', 'valorCIF',
+        'frete', 'seguro', 'moeda', 'despachante', 'forwarder', 'transportadora',
+        'abertura', 'horaAbertura', 'embarque', 'horaEmbarque',
+        'previsao', 'horaPrevisao', 'conclusao', 'cargas', 'booking', 'freeTime',
+        'dataProducao', 'deadlineDraft', 'deadlineCarga', 'dataAprovacao', 'dataInstrucao',
+        'equipamentoQtd', 'equipamentoTamanho', 'equipamentoTipo', 'totalPrevistoM3',
+        'observacoes', 'documentacao', 'timeline', 'anexos', 'checklist',
+        'checklistTemplateId', 'arquivos', 'createdAt', 'updatedAt',
+        'serverCreatedAt', 'serverUpdatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.uuid is string && data.uuid.size() >= 1 && data.uuid.size() <= 128 &&
+      data.workspaceId == 'protork-comex' &&
+      isValidId(data.createdByUid) &&
+      isValidOptionalString(data, 'updatedByUid', 128) &&
+      data.cliente is string && data.cliente.size() >= 1 && data.cliente.size() <= 160 &&
+      isValidOptionalString(data, 'pais', 100) &&
+      isValidOptionalString(data, 'nomeContato', 120) &&
+      isValidOptionalString(data, 'numeroContato', 60) &&
+      isValidOptionalString(data, 'emailContato', 160) &&
+      data.empresa is string && data.empresa.size() >= 1 && data.empresa.size() <= 160 &&
+      isValidOptionalString(data, 'produto', 200) &&
+      isValidOptionalString(data, 'descricao', 2000) &&
+      isValidProformaField(data) &&
+      data.paisDestino is string && data.paisDestino.size() >= 1 && data.paisDestino.size() <= 100 &&
+      isValidOptionalString(data, 'portoOrigem', 160) &&
+      isValidOptionalString(data, 'portoDestino', 160) &&
+      isValidOptionalString(data, 'portoEmbarque', 160) &&
+      data.modal in ['MARITIMO', 'AERO', 'RODOVIARIO', 'FERROVIARIO', 'MULTIMODAL'] &&
+      data.incoterm in ['EXW', 'FCA', 'CPT', 'CIP', 'DAP', 'DPU', 'DDP', 'FAS', 'FOB', 'CFR', 'CIF'] &&
+      data.responsavel is string && data.responsavel.size() >= 1 && data.responsavel.size() <= 120 &&
+      isValidOptionalString(data, 'criadoPor', 120) &&
+      isValidOptionalString(data, 'atualizadoPor', 120) &&
+      data.status in ['ABERTO', 'EM_ANALISE', 'DOCUMENTACAO', 'PRODUCAO', 'EMBARQUE', 'TRANSITO', 'DESEMBARACO', 'FINALIZADO', 'CANCELADO'] &&
+      isValidOptionalNumber(data, 'quantidade') &&
+      (data.peso is int || data.peso is float) && data.peso >= 0 &&
+      isValidOptionalNumber(data, 'volume') &&
+      (data.valorFOB is int || data.valorFOB is float) && data.valorFOB >= 0 &&
+      (data.valorCIF is int || data.valorCIF is float) && data.valorCIF >= 0 &&
+      isValidOptionalNumber(data, 'frete') &&
+      isValidOptionalNumber(data, 'seguro') &&
+      data.moeda in ['USD', 'EUR', 'BRL'] &&
+      isValidOptionalString(data, 'despachante', 160) &&
+      isValidOptionalString(data, 'forwarder', 160) &&
+      isValidOptionalString(data, 'transportadora', 160) &&
+      data.abertura is string && data.abertura.size() <= 20 &&
+      isValidOptionalString(data, 'horaAbertura', 10) &&
+      isValidOptionalString(data, 'embarque', 20) &&
+      isValidOptionalString(data, 'horaEmbarque', 10) &&
+      isValidOptionalString(data, 'previsao', 20) &&
+      isValidOptionalString(data, 'horaPrevisao', 10) &&
+      isValidOptionalString(data, 'conclusao', 20) &&
+      isValidOptionalString(data, 'cargas', 400) &&
+      isValidOptionalString(data, 'booking', 120) &&
+      isValidOptionalString(data, 'freeTime', 80) &&
+      isValidOptionalString(data, 'dataProducao', 20) &&
+      isValidOptionalString(data, 'deadlineDraft', 20) &&
+      isValidOptionalString(data, 'deadlineCarga', 20) &&
+      isValidOptionalString(data, 'dataAprovacao', 20) &&
+      isValidOptionalString(data, 'dataInstrucao', 20) &&
+      isValidOptionalString(data, 'equipamentoQtd', 20) &&
+      isValidOptionalString(data, 'equipamentoTamanho', 20) &&
+      isValidOptionalString(data, 'equipamentoTipo', 20) &&
+      isValidOptionalString(data, 'totalPrevistoM3', 40) &&
+      isValidOptionalString(data, 'observacoes', 4000) &&
+      isValidOptionalString(data, 'checklistTemplateId', 80) &&
+      isValidOptionalMapList(data, 'documentacao', 100) &&
+      isValidOptionalMapList(data, 'timeline', 250) &&
+      isValidOptionalMapList(data, 'anexos', 100) &&
+      isValidOptionalMapList(data, 'checklist', 150) &&
+      isValidOptionalMapList(data, 'arquivos', 150) &&
+      data.createdAt is string && data.createdAt.size() <= 40 &&
+      data.updatedAt is string && data.updatedAt.size() <= 40 &&
+      data.serverCreatedAt is timestamp &&
+      data.serverUpdatedAt is timestamp;
+    }
+
+    function isValidFileChunk(data, processId) {
+      return data.keys().hasAll([
+        'processId', 'blobId', 'chunkIndex', 'totalChunks',
+        'chunkData', 'uploadedByUid', 'workspaceId', 'serverCreatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'processId', 'blobId', 'chunkIndex', 'totalChunks',
+        'chunkData', 'uploadedByUid', 'workspaceId', 'serverCreatedAt'
+      ]) &&
+      data.processId == processId &&
+      isValidId(data.blobId) &&
+      data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 30 &&
+      data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 30 &&
+      data.chunkData is string && data.chunkData.size() >= 1 && data.chunkData.size() <= 750000 &&
+      data.uploadedByUid == request.auth.uid &&
+      data.workspaceId == 'protork-comex' &&
+      data.serverCreatedAt is timestamp;
+    }
+
+    function isValidImporter(data) {
+      return data.keys().hasAll([
+        'id', 'cliente', 'pais', 'nomeContato', 'numeroContato', 'emailContato',
+        'workspaceId', 'updatedByUid', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'cliente', 'pais', 'nomeContato', 'numeroContato', 'emailContato',
+        'workspaceId', 'updatedByUid', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.cliente is string && data.cliente.size() >= 1 && data.cliente.size() <= 160 &&
+      data.pais is string && data.pais.size() <= 100 &&
+      data.nomeContato is string && data.nomeContato.size() <= 120 &&
+      data.numeroContato is string && data.numeroContato.size() <= 60 &&
+      data.emailContato is string && data.emailContato.size() <= 160 &&
+      data.workspaceId == 'protork-comex' &&
+      isValidId(data.updatedByUid) &&
+      data.updatedAt is string && data.updatedAt.size() <= 40 &&
+      data.serverCreatedAt is timestamp &&
+      data.serverUpdatedAt is timestamp;
+    }
+
+    function isValidMasterDataSection(data, sectionId) {
+      return data.keys().hasAll(['section', 'items', 'workspaceId', 'updatedByUid', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        data.keys().hasOnly(['section', 'items', 'workspaceId', 'updatedByUid', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        data.section == sectionId &&
+        data.section in ['produtos', 'paises', 'portos', 'incoterms', 'agentesCarga', 'transportadoras', 'despachantes'] &&
+        data.items is list && data.items.size() <= 300 && (data.items.size() == 0 || data.items[0] is map) &&
+        data.workspaceId == 'protork-comex' &&
+        isValidId(data.updatedByUid) &&
+        data.updatedAt is string && data.updatedAt.size() <= 40 &&
+        data.serverCreatedAt is timestamp &&
+        data.serverUpdatedAt is timestamp;
+    }
+
+    function isValidChecklistTemplate(data) {
+      return data.keys().hasAll(['id', 'name', 'description', 'items', 'workspaceId', 'updatedByUid', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'description', 'modal', 'isModule', 'items', 'workspaceId', 'updatedByUid', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.description is string && data.description.size() <= 500 &&
+        (!('modal' in data) || data.modal in ['MARITIMO', 'AERO', 'RODOVIARIO', 'FERROVIARIO', 'MULTIMODAL', 'ALL']) &&
+        (!('isModule' in data) || data.isModule is bool) &&
+        data.items is list && data.items.size() <= 100 && (data.items.size() == 0 || data.items[0] is map) &&
+        data.workspaceId == 'protork-comex' &&
+        isValidId(data.updatedByUid) &&
+        data.updatedAt is string && data.updatedAt.size() <= 40 &&
+        data.serverCreatedAt is timestamp &&
+        data.serverUpdatedAt is timestamp;
+    }
+
+    // =====================================================
+    // Connectivity Probe
+    // =====================================================
+    match /test/{docId} {
+      allow get: if isSignedIn() && docId == 'connection';
+      allow list, write: if false;
+    }
+
+    // =====================================================
+    // Users Directory (Split PII Isolation)
+    // =====================================================
+    match /users/{userId} {
+      allow list: if isSignedIn() && resource.data.workspaceId == 'protork-comex';
+      allow get: if isTeamMember() && isValidId(userId) && existing().workspaceId == 'protork-comex';
+
+      allow create: if isValidId(userId) && isValidUserPublic(incoming()) && (
+        isAdmin() ||
+        (isOwner(userId) && incoming().uid == request.auth.uid && incoming().role != 'Administrador Comex')
+      ) &&
+      incoming().id == userId &&
+      incoming().serverCreatedAt == request.time &&
+      incoming().serverUpdatedAt == request.time;
+
+      allow update: if isValidId(userId) && isValidUserPublic(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().uid == existing().uid &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatarBg', 'avatarUrl', 'updatedAt', 'serverUpdatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(userId) && userId != request.auth.uid;
+
+      match /private/{docId} {
+        allow list: if isSignedIn() && (request.auth.uid == userId || request.auth.token.email == 'export04@protork.com') && resource.data.uid == userId;
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin()) && existing().uid == userId;
+        allow create: if isValidId(userId) && docId == 'profile' && (isOwner(userId) || isAdmin()) &&
+          isValidUserPrivate(incoming()) && incoming().uid == userId && incoming().serverUpdatedAt == request.time;
+        allow update: if isValidId(userId) && docId == 'profile' && (isOwner(userId) || isAdmin()) &&
+          isValidUserPrivate(incoming()) && incoming().uid == existing().uid &&
+          incoming().workspaceId == existing().workspaceId && incoming().serverUpdatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt', 'serverUpdatedAt']);
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(docId);
+      }
+    }
+
+    match /admins/{userId} {
+      allow list: if false;
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow create: if isValidId(userId) && isValidAdminGrant(incoming()) &&
+        incoming().uid == userId &&
+        incoming().serverCreatedAt == request.time &&
+        (
+          (isOwner(userId) && request.auth.token.email == 'export04@protork.com') ||
+          isAdmin()
+        );
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(userId) && userId != request.auth.uid;
+    }
+
+    // =====================================================
+    // Export Processes & Chunked Files
+    // =====================================================
+    match /processes/{processId} {
+      allow list: if isSignedIn() && resource.data.workspaceId == 'protork-comex';
+      allow get: if isTeamMember() && isValidId(processId) && existing().workspaceId == 'protork-comex';
+
+      allow create: if isTeamMember() &&
+        isValidId(processId) &&
+        isValidExportProcess(incoming()) &&
+        incoming().id == processId &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+
+      allow update: if isTeamMember() &&
+        isValidId(processId) &&
+        isValidExportProcess(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().uuid == existing().uuid &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().abertura == existing().abertura &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time &&
+        ((existing().status != 'FINALIZADO' && existing().status != 'CANCELADO') || isAdmin()) && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'cliente', 'pais', 'nomeContato', 'numeroContato', 'emailContato',
+            'empresa', 'produto', 'descricao', 'proforma',
+            'paisDestino', 'portoOrigem', 'portoDestino', 'portoEmbarque',
+            'modal', 'incoterm', 'responsavel', 'atualizadoPor', 'updatedByUid',
+            'status', 'quantidade', 'peso', 'volume', 'valorFOB', 'valorCIF',
+            'frete', 'seguro', 'moeda', 'despachante', 'forwarder', 'transportadora',
+            'embarque', 'horaEmbarque', 'previsao', 'horaPrevisao', 'conclusao',
+            'cargas', 'booking', 'freeTime', 'dataProducao', 'deadlineDraft',
+            'deadlineCarga', 'dataAprovacao', 'dataInstrucao',
+            'equipamentoQtd', 'equipamentoTamanho', 'equipamentoTipo', 'totalPrevistoM3',
+            'observacoes', 'documentacao', 'timeline', 'anexos', 'checklist',
+            'checklistTemplateId', 'arquivos', 'updatedAt', 'serverUpdatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(processId) && (
+        isAdmin() ||
+        (isTeamMember() && existing().createdByUid == request.auth.uid && existing().status == 'ABERTO')
+      );
+
+      match /file_chunks/{chunkId} {
+        allow list: if isSignedIn() && resource.data.workspaceId == 'protork-comex';
+        allow get: if isTeamMember() &&
+          isValidId(processId) &&
+          isValidId(chunkId) &&
+          existing().workspaceId == 'protork-comex' &&
+          get(/databases/$(database)/documents/processes/$(processId)).data.workspaceId == 'protork-comex';
+
+        allow create: if isTeamMember() &&
+          isValidId(processId) &&
+          isValidId(chunkId) &&
+          isValidFileChunk(incoming(), processId) &&
+          incoming().serverCreatedAt == request.time &&
+          get(/databases/$(database)/documents/processes/$(processId)).data.workspaceId == 'protork-comex';
+
+        allow update: if false;
+
+        allow delete: if isTeamMember() &&
+          isValidId(processId) &&
+          isValidId(chunkId) &&
+          (existing().uploadedByUid == request.auth.uid || isAdmin()) &&
+          get(/databases/$(database)/documents/processes/$(processId)).data.workspaceId == 'protork-comex';
+      }
+    }
+
+    // =====================================================
+    // Shared Importers, Master Data & Checklist Templates
+    // =====================================================
+    match /importers/{importerId} {
+      allow list: if isSignedIn() && resource.data.workspaceId == 'protork-comex';
+      allow get: if isTeamMember() && isValidId(importerId) && existing().workspaceId == 'protork-comex';
+
+      allow create: if isTeamMember() &&
+        isValidId(importerId) &&
+        isValidImporter(incoming()) &&
+        incoming().id == importerId &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+
+      allow update: if isTeamMember() &&
+        isValidId(importerId) &&
+        isValidImporter(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'cliente', 'pais', 'nomeContato', 'numeroContato', 'emailContato',
+          'updatedByUid', 'updatedAt', 'serverUpdatedAt'
+        ]);
+
+      allow delete: if isTeamMember() && isValidId(importerId) && existing().workspaceId == 'protork-comex';
+    }
+
+    match /master_data/{sectionId} {
+      allow list: if isSignedIn() && resource.data.workspaceId == 'protork-comex';
+      allow get: if isTeamMember() && isValidId(sectionId) && existing().workspaceId == 'protork-comex';
+
+      allow create: if isTeamMember() &&
+        isValidId(sectionId) &&
+        isValidMasterDataSection(incoming(), sectionId) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+
+      allow update: if isTeamMember() &&
+        isValidId(sectionId) &&
+        isValidMasterDataSection(incoming(), sectionId) &&
+        incoming().section == existing().section &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'items', 'updatedByUid', 'updatedAt', 'serverUpdatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(sectionId);
+    }
+
+    match /checklist_templates/{templateId} {
+      allow list: if isSignedIn() && resource.data.workspaceId == 'protork-comex';
+      allow get: if isTeamMember() && isValidId(templateId) && existing().workspaceId == 'protork-comex';
+
+      allow create: if isTeamMember() &&
+        isValidId(templateId) &&
+        isValidChecklistTemplate(incoming()) &&
+        incoming().id == templateId &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().serverUpdatedAt == request.time;
+
+      allow update: if isTeamMember() &&
+        isValidId(templateId) &&
+        isValidChecklistTemplate(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().serverUpdatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'description', 'modal', 'isModule', 'items',
+          'updatedByUid', 'updatedAt', 'serverUpdatedAt'
+        ]);
+
+      allow delete: if isTeamMember() && isValidId(templateId) && existing().workspaceId == 'protork-comex';
+    }
+  }
+}

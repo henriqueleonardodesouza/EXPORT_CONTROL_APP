@@ -7,6 +7,15 @@ import {
   FormValidationResult,
   TransportModal
 } from '../../types/exportProcess';
+import {
+  addDaysToOperationalIso,
+  diffOperationalCalendarDays,
+  formatOperationalShortDateTime,
+  getOperationalDateTimeMs,
+  getOperationalMonthKey,
+  getOperationalTodayIso,
+  parseOperationalIsoDayMs,
+} from '../../utils/dateUtils';
 
 export function calculateCIF(fob: number, frete: number, seguro: number): number {
   const safeFob = Math.max(0, Number(fob) || 0);
@@ -15,12 +24,88 @@ export function calculateCIF(fob: number, frete: number, seguro: number): number
   return safeFob + safeFrete + safeSeguro;
 }
 
+export interface ResolvedFinancials {
+  valorFOB: number;
+  freteEstimado: number;
+  seguroEstimado: number;
+  valorCIFEstimado: number;
+  freteRealizado?: number;
+  seguroRealizado?: number;
+  valorCIFRealizado?: number;
+  hasRealizado: boolean;
+  freteVigente: number;
+  seguroVigente: number;
+  valorCIFVigente: number;
+}
+
+export function resolveProcessFinancials(p: Partial<ExportProcess>): ResolvedFinancials {
+  const valorFOB = Math.max(0, Number(p.valorFOB) || 0);
+
+  const hasExplicitFreteEstimado =
+    p.freteEstimado !== undefined && p.freteEstimado !== null;
+  const hasExplicitSeguroEstimado =
+    p.seguroEstimado !== undefined && p.seguroEstimado !== null;
+
+  const freteLegacy = Math.max(0, Number(p.frete) || 0);
+  const seguroLegacy = Math.max(0, Number(p.seguro) || 0);
+
+  // Preserva valor explícito (inclusive 0 quando editado), mas recupera legado se nunca foi migrado
+  const shouldFallbackLegacyFrete =
+    !hasExplicitFreteEstimado ||
+    (Number(p.freteEstimado) === 0 &&
+      p.valorCIFEstimado === undefined &&
+      p.freteRealizado === undefined &&
+      freteLegacy > 0);
+  const shouldFallbackLegacySeguro =
+    !hasExplicitSeguroEstimado ||
+    (Number(p.seguroEstimado) === 0 &&
+      p.valorCIFEstimado === undefined &&
+      p.seguroRealizado === undefined &&
+      seguroLegacy > 0);
+
+  const freteEstimado = Math.max(
+    0,
+    Number(shouldFallbackLegacyFrete ? freteLegacy : p.freteEstimado) || 0
+  );
+  const seguroEstimado = Math.max(
+    0,
+    Number(shouldFallbackLegacySeguro ? seguroLegacy : p.seguroEstimado) || 0
+  );
+  const valorCIFEstimado = calculateCIF(valorFOB, freteEstimado, seguroEstimado);
+
+  const hasFreteRealizado =
+    p.freteRealizado !== undefined && p.freteRealizado !== null && Number.isFinite(Number(p.freteRealizado));
+  const hasSeguroRealizado =
+    p.seguroRealizado !== undefined && p.seguroRealizado !== null && Number.isFinite(Number(p.seguroRealizado));
+
+  const freteRealizado = hasFreteRealizado ? Math.max(0, Number(p.freteRealizado)) : undefined;
+  const seguroRealizado = hasSeguroRealizado ? Math.max(0, Number(p.seguroRealizado)) : undefined;
+  const hasRealizado = hasFreteRealizado || hasSeguroRealizado;
+
+  const freteVigente = freteRealizado !== undefined ? freteRealizado : freteEstimado;
+  const seguroVigente = seguroRealizado !== undefined ? seguroRealizado : seguroEstimado;
+  const valorCIFRealizado = hasRealizado
+    ? calculateCIF(valorFOB, freteVigente, seguroVigente)
+    : undefined;
+  const valorCIFVigente = valorCIFRealizado !== undefined ? valorCIFRealizado : valorCIFEstimado;
+
+  return {
+    valorFOB,
+    freteEstimado,
+    seguroEstimado,
+    valorCIFEstimado,
+    freteRealizado,
+    seguroRealizado,
+    valorCIFRealizado,
+    hasRealizado,
+    freteVigente,
+    seguroVigente,
+    valorCIFVigente,
+  };
+}
+
 export function getLocalTodayIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return getOperationalTodayIso();
 }
 
 export interface ProcessAlertInfo {
@@ -37,7 +122,7 @@ export function getProcessAlertInfo(
   p: ExportProcess,
   todayStr: string = getLocalTodayIso()
 ): ProcessAlertInfo {
-  const shipmentDate = p.embarque || p.previsao || '';
+  const shipmentDate = p.previsaoEmbarque || p.embarque || p.previsao || '';
   const isClosed =
     p.status === ProcessStatus.FINALIZADO || p.status === ProcessStatus.CANCELADO;
 
@@ -53,12 +138,11 @@ export function getProcessAlertInfo(
     };
   }
 
-  const isShipmentOverdue = Boolean(shipmentDate && shipmentDate < todayStr);
+  const isShipmentConfirmed = Boolean(p.dataEmbarqueEfetiva);
+  const isShipmentOverdue = Boolean(!isShipmentConfirmed && shipmentDate && shipmentDate < todayStr);
   let shipmentDaysOverdue = 0;
   if (isShipmentOverdue) {
-    const shipTs = new Date(`${shipmentDate}T00:00:00`).getTime();
-    const todayTs = new Date(`${todayStr}T00:00:00`).getTime();
-    shipmentDaysOverdue = Math.max(1, Math.round((todayTs - shipTs) / 86400000));
+    shipmentDaysOverdue = Math.max(1, diffOperationalCalendarDays(shipmentDate, todayStr));
   }
 
   const overdueTasks = (p.checklist || []).filter(
@@ -93,11 +177,111 @@ export function getProcessAlertInfo(
   };
 }
 
+export interface InactivityThresholds {
+  normalMaxDays: number;
+  attentionMaxDays: number;
+}
+
+export const DEFAULT_INACTIVITY_THRESHOLDS: InactivityThresholds = {
+  normalMaxDays: 3,
+  attentionMaxDays: 7,
+};
+
+export type InactivityLevel = 'NORMAL' | 'ATENCAO' | 'PARADO';
+
+export interface ProcessInactivityInfo {
+  daysWithoutUpdate: number;
+  level: InactivityLevel;
+  label: string;
+  shortLabel: string;
+  updatedTimestamp: string;
+  formattedUpdatedAt: string;
+  relativeLabel: string;
+  isClosed: boolean;
+}
+
+export function sanitizeInactivityThresholds(
+  raw?: Partial<InactivityThresholds> | null
+): InactivityThresholds {
+  const normalMaxDays = Math.max(
+    0,
+    Math.min(90, Math.floor(Number(raw?.normalMaxDays ?? DEFAULT_INACTIVITY_THRESHOLDS.normalMaxDays)))
+  );
+  const rawAttention = Math.floor(
+    Number(raw?.attentionMaxDays ?? DEFAULT_INACTIVITY_THRESHOLDS.attentionMaxDays)
+  );
+  const attentionMaxDays = Math.max(normalMaxDays + 1, Math.min(180, rawAttention));
+  return { normalMaxDays, attentionMaxDays };
+}
+
+export function getProcessInactivityInfo(
+  p: ExportProcess,
+  thresholds: InactivityThresholds = DEFAULT_INACTIVITY_THRESHOLDS,
+  nowMs: number = Date.now()
+): ProcessInactivityInfo {
+  const safeThresholds = sanitizeInactivityThresholds(thresholds);
+  const isClosed =
+    p.status === ProcessStatus.FINALIZADO || p.status === ProcessStatus.CANCELADO;
+  const updatedTimestamp = p.updatedAt || p.createdAt || '';
+  const parsedMs = updatedTimestamp ? new Date(updatedTimestamp).getTime() : NaN;
+
+  let daysWithoutUpdate = 0;
+  let formattedUpdatedAt = 'Sem registro';
+
+  if (!Number.isNaN(parsedMs)) {
+    const diffMs = Math.max(0, nowMs - parsedMs);
+    daysWithoutUpdate = Math.floor(diffMs / 86400000);
+    formattedUpdatedAt = formatOperationalShortDateTime(parsedMs);
+  }
+
+  const relativeLabel =
+    daysWithoutUpdate === 0
+      ? 'Hoje'
+      : daysWithoutUpdate === 1
+      ? 'Há 1 dia'
+      : `Há ${daysWithoutUpdate} dias`;
+
+  if (isClosed) {
+    return {
+      daysWithoutUpdate,
+      level: 'NORMAL',
+      label: 'Encerrado',
+      shortLabel: 'Encerrado',
+      updatedTimestamp,
+      formattedUpdatedAt,
+      relativeLabel,
+      isClosed: true,
+    };
+  }
+
+  let level: InactivityLevel = 'NORMAL';
+  let label = 'Normal';
+  let shortLabel = 'Normal';
+
+  if (daysWithoutUpdate > safeThresholds.attentionMaxDays) {
+    level = 'PARADO';
+    label = `Processo parado (${daysWithoutUpdate}d)`;
+    shortLabel = `Parado · ${daysWithoutUpdate}d`;
+  } else if (daysWithoutUpdate > safeThresholds.normalMaxDays) {
+    level = 'ATENCAO';
+    label = `Atenção (${daysWithoutUpdate}d sem atualização)`;
+    shortLabel = `Atenção · ${daysWithoutUpdate}d`;
+  }
+
+  return {
+    daysWithoutUpdate,
+    level,
+    label,
+    shortLabel,
+    updatedTimestamp,
+    formattedUpdatedAt,
+    relativeLabel,
+    isClosed: false,
+  };
+}
+
 export function getDeadlineTimestamp(dateStr?: string, timeStr?: string): number {
-  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return Number.POSITIVE_INFINITY;
-  const normalizedTime = timeStr && /^\d{2}:\d{2}$/.test(timeStr) ? timeStr : '23:59';
-  const ts = new Date(`${dateStr}T${normalizedTime}:00`).getTime();
-  return Number.isNaN(ts) ? Number.POSITIVE_INFINITY : ts;
+  return getOperationalDateTimeMs(dateStr, timeStr);
 }
 
 export function getEarliestDeadlineTimestamp(p: ExportProcess): number {
@@ -108,10 +292,19 @@ export function getEarliestDeadlineTimestamp(p: ExportProcess): number {
 
 export function calculateKPIs(processes: ExportProcess[]): KPIStats {
   const totalProcessos = processes.length;
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getOperationalTodayIso();
 
   let valorFOBTotal = 0;
   let valorCIFTotal = 0;
+  let freteTotal = 0;
+  let seguroTotal = 0;
+  let freteEstimadoTotal = 0;
+  let seguroEstimadoTotal = 0;
+  let valorCIFEstimadoTotal = 0;
+  let freteRealizadoTotal = 0;
+  let seguroRealizadoTotal = 0;
+  let valorCIFRealizadoTotal = 0;
+  let processosComRealizado = 0;
   let concluidos = 0;
   let cancelados = 0;
   let emAtraso = 0;
@@ -135,8 +328,20 @@ export function calculateKPIs(processes: ExportProcess[]): KPIStats {
   processes.forEach((p) => {
     // Totals
     if (p.status !== ProcessStatus.CANCELADO) {
-      valorFOBTotal += p.valorFOB || 0;
-      valorCIFTotal += p.valorCIF || 0;
+      const fin = resolveProcessFinancials(p);
+      valorFOBTotal += fin.valorFOB;
+      valorCIFTotal += fin.valorCIFVigente;
+      freteTotal += fin.freteVigente;
+      seguroTotal += fin.seguroVigente;
+      freteEstimadoTotal += fin.freteEstimado;
+      seguroEstimadoTotal += fin.seguroEstimado;
+      valorCIFEstimadoTotal += fin.valorCIFEstimado;
+      if (fin.hasRealizado) {
+        processosComRealizado++;
+        freteRealizadoTotal += fin.freteVigente;
+        seguroRealizadoTotal += fin.seguroVigente;
+        valorCIFRealizadoTotal += fin.valorCIFRealizado ?? fin.valorCIFVigente;
+      }
     }
 
     // Counts by status
@@ -144,9 +349,7 @@ export function calculateKPIs(processes: ExportProcess[]): KPIStats {
       concluidos++;
       // Calculate lead time
       if (p.abertura && p.conclusao) {
-        const start = new Date(p.abertura).getTime();
-        const end = new Date(p.conclusao).getTime();
-        const diffDays = Math.max(1, Math.round((end - start) / (1000 * 3600 * 24)));
+        const diffDays = Math.max(1, diffOperationalCalendarDays(p.abertura, p.conclusao));
         totalLeadTimeDays += diffDays;
         leadTimeCount++;
       }
@@ -187,9 +390,8 @@ export function calculateKPIs(processes: ExportProcess[]): KPIStats {
 
     // Monthly Trends
     if (p.abertura) {
-      const dateObj = new Date(p.abertura);
-      if (!isNaN(dateObj.getTime())) {
-        const monthKey = `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, '0')}`;
+      const monthKey = getOperationalMonthKey(p.abertura);
+      if (monthKey) {
         if (!monthMap[monthKey]) {
           monthMap[monthKey] = { valueFOB: 0, count: 0 };
         }
@@ -238,6 +440,15 @@ export function calculateKPIs(processes: ExportProcess[]): KPIStats {
     emAtraso,
     valorFOBTotal,
     valorCIFTotal,
+    freteTotal,
+    seguroTotal,
+    freteEstimadoTotal,
+    seguroEstimadoTotal,
+    valorCIFEstimadoTotal,
+    freteRealizadoTotal,
+    seguroRealizadoTotal,
+    valorCIFRealizadoTotal,
+    processosComRealizado,
     tempoMedioDias,
     clientesAtivos: activeClientsSet.size,
     paisesAtendidos: activeCountriesSet.size,
@@ -291,7 +502,7 @@ export function filterAndSortProcesses(
 
   // 3. Country filter
   if (filter.pais && filter.pais !== 'ALL') {
-    result = result.filter((p) => p.paisDestino === filter.pais);
+    result = result.filter((p) => (p.pais || p.paisDestino) === filter.pais);
   }
 
   // 4. Incoterm filter
@@ -314,7 +525,7 @@ export function filterAndSortProcesses(
     result = result.filter((p) => p.cliente === filter.cliente);
   }
 
-  // 8. Date Range
+  // 8. Opening Date Range
   if (filter.dateFrom) {
     result = result.filter((p) => p.abertura >= filter.dateFrom);
   }
@@ -322,24 +533,46 @@ export function filterAndSortProcesses(
     result = result.filter((p) => p.abertura <= filter.dateTo);
   }
 
-  // 9. Deadline Filter (Draft / Carga)
+  // 8b. Shipment Forecast Date Range (Previsão de embarque)
+  if (filter.embarqueFrom) {
+    result = result.filter((p) => {
+      const shipDate = p.previsaoEmbarque || p.embarque || p.previsao || '';
+      return Boolean(shipDate && shipDate >= filter.embarqueFrom!);
+    });
+  }
+  if (filter.embarqueTo) {
+    result = result.filter((p) => {
+      const shipDate = p.previsaoEmbarque || p.embarque || p.previsao || '';
+      return Boolean(shipDate && shipDate <= filter.embarqueTo!);
+    });
+  }
+
+  // 9. Deadline Filter (Previsão de Embarque / Draft / Carga)
   if (filter.deadlineFilter && filter.deadlineFilter !== 'ALL') {
-    const todayStr = new Date().toISOString().split('T')[0];
-    const next7Date = new Date();
-    next7Date.setDate(next7Date.getDate() + 7);
-    const next7Str = next7Date.toISOString().split('T')[0];
+    const todayStr = getOperationalTodayIso();
+    const next7Str = addDaysToOperationalIso(todayStr, 7);
+    const next30Str = addDaysToOperationalIso(todayStr, 30);
 
     if (filter.deadlineFilter === 'COM_PRAZO') {
-      result = result.filter((p) => Boolean(p.embarque || p.previsao));
+      result = result.filter((p) => Boolean(p.previsaoEmbarque || p.embarque || p.previsao));
     } else if (filter.deadlineFilter === 'SEM_PRAZO') {
-      result = result.filter((p) => !p.embarque && !p.previsao);
+      result = result.filter((p) => !p.previsaoEmbarque && !p.embarque && !p.previsao);
+    } else if (filter.deadlineFilter === 'HOJE') {
+      result = result.filter((p) => {
+        if (p.status === ProcessStatus.FINALIZADO || p.status === ProcessStatus.CANCELADO) {
+          return false;
+        }
+        return p.previsaoEmbarque === todayStr || p.embarque === todayStr || p.previsao === todayStr;
+      });
     } else if (filter.deadlineFilter === 'ATRASADOS') {
       result = result.filter((p) => {
         if (p.status === ProcessStatus.FINALIZADO || p.status === ProcessStatus.CANCELADO) {
           return false;
         }
+        const shipForecast = p.previsaoEmbarque || '';
+        const forecastOverdue = Boolean(!p.dataEmbarqueEfetiva && shipForecast && shipForecast < todayStr);
         return Boolean(
-          (p.embarque && p.embarque < todayStr) || (p.previsao && p.previsao < todayStr)
+          forecastOverdue || (p.embarque && p.embarque < todayStr) || (p.previsao && p.previsao < todayStr)
         );
       });
     } else if (filter.deadlineFilter === 'PROXIMOS_7D') {
@@ -347,9 +580,24 @@ export function filterAndSortProcesses(
         if (p.status === ProcessStatus.FINALIZADO || p.status === ProcessStatus.CANCELADO) {
           return false;
         }
+        const forecastIn7 = Boolean(
+          p.previsaoEmbarque && p.previsaoEmbarque >= todayStr && p.previsaoEmbarque <= next7Str
+        );
         const draftIn7 = Boolean(p.embarque && p.embarque >= todayStr && p.embarque <= next7Str);
         const cargaIn7 = Boolean(p.previsao && p.previsao >= todayStr && p.previsao <= next7Str);
-        return draftIn7 || cargaIn7;
+        return forecastIn7 || draftIn7 || cargaIn7;
+      });
+    } else if (filter.deadlineFilter === 'PROXIMOS_30D') {
+      result = result.filter((p) => {
+        if (p.status === ProcessStatus.FINALIZADO || p.status === ProcessStatus.CANCELADO) {
+          return false;
+        }
+        const forecastIn30 = Boolean(
+          p.previsaoEmbarque && p.previsaoEmbarque >= todayStr && p.previsaoEmbarque <= next30Str
+        );
+        const draftIn30 = Boolean(p.embarque && p.embarque >= todayStr && p.embarque <= next30Str);
+        const cargaIn30 = Boolean(p.previsao && p.previsao >= todayStr && p.previsao <= next30Str);
+        return forecastIn30 || draftIn30 || cargaIn30;
       });
     }
   }
@@ -380,7 +628,7 @@ export function filterAndSortProcesses(
       result.sort((a, b) => {
         const diff = getEarliestDeadlineTimestamp(a) - getEarliestDeadlineTimestamp(b);
         if (diff !== 0) return diff;
-        return new Date(b.abertura || 0).getTime() - new Date(a.abertura || 0).getTime();
+        return (parseOperationalIsoDayMs(b.abertura) || 0) - (parseOperationalIsoDayMs(a.abertura) || 0);
       });
       break;
     case 'deadline_draft':
@@ -389,7 +637,7 @@ export function filterAndSortProcesses(
           getDeadlineTimestamp(a.embarque, a.horaEmbarque) -
           getDeadlineTimestamp(b.embarque, b.horaEmbarque);
         if (diff !== 0) return diff;
-        return new Date(b.abertura || 0).getTime() - new Date(a.abertura || 0).getTime();
+        return (parseOperationalIsoDayMs(b.abertura) || 0) - (parseOperationalIsoDayMs(a.abertura) || 0);
       });
       break;
     case 'deadline_carga':
@@ -398,14 +646,18 @@ export function filterAndSortProcesses(
           getDeadlineTimestamp(a.previsao, a.horaPrevisao) -
           getDeadlineTimestamp(b.previsao, b.horaPrevisao);
         if (diff !== 0) return diff;
-        return new Date(b.abertura || 0).getTime() - new Date(a.abertura || 0).getTime();
+        return (parseOperationalIsoDayMs(b.abertura) || 0) - (parseOperationalIsoDayMs(a.abertura) || 0);
       });
       break;
     case 'recente':
-      result.sort((a, b) => new Date(b.abertura).getTime() - new Date(a.abertura).getTime());
+      result.sort(
+        (a, b) => (parseOperationalIsoDayMs(b.abertura) || 0) - (parseOperationalIsoDayMs(a.abertura) || 0)
+      );
       break;
     case 'antigo':
-      result.sort((a, b) => new Date(a.abertura).getTime() - new Date(b.abertura).getTime());
+      result.sort(
+        (a, b) => (parseOperationalIsoDayMs(a.abertura) || 0) - (parseOperationalIsoDayMs(b.abertura) || 0)
+      );
       break;
     case 'maior_valor':
       result.sort((a, b) => (b.valorFOB || 0) - (a.valorFOB || 0));
@@ -462,6 +714,22 @@ export function validateExportProcess(p: Partial<ExportProcess>): FormValidation
 
   if (p.valorFOB === undefined || p.valorFOB < 0) {
     errors.valorFOB = 'O valor FOB deve ser maior ou igual a zero.';
+  }
+
+  if ((p.freteEstimado !== undefined && p.freteEstimado < 0) || (p.frete !== undefined && p.frete < 0)) {
+    errors.freteEstimado = 'O valor do frete estimado não pode ser negativo.';
+  }
+
+  if ((p.seguroEstimado !== undefined && p.seguroEstimado < 0) || (p.seguro !== undefined && p.seguro < 0)) {
+    errors.seguroEstimado = 'O valor do seguro estimado não pode ser negativo.';
+  }
+
+  if (p.freteRealizado !== undefined && p.freteRealizado < 0) {
+    errors.freteRealizado = 'O valor do frete realizado não pode ser negativo.';
+  }
+
+  if (p.seguroRealizado !== undefined && p.seguroRealizado < 0) {
+    errors.seguroRealizado = 'O valor do seguro realizado não pode ser negativo.';
   }
 
   return {

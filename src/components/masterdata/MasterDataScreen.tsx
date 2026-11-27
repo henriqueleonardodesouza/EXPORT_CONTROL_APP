@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   importerRepository,
   ImporterRecord,
+  PersonType,
 } from '../../data/repository/ImporterRepository';
 import {
   masterDataRepository,
@@ -9,6 +10,12 @@ import {
 } from '../../data/repository/MasterDataRepository';
 import { userRepository, User } from '../../data/repository/UserRepository';
 import { Currency, Incoterm, TransportModal } from '../../types/exportProcess';
+import {
+  decodeCsvFileText,
+  downloadImportersCsvTemplate,
+  parseImportersCsvText,
+  ParsedCsvImporterRow,
+} from '../../utils/importerCsv';
 import {
   Database,
   Users,
@@ -26,6 +33,11 @@ import {
   Edit3,
   Check,
   X,
+  Upload,
+  Download,
+  FileSpreadsheet,
+  AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
 
 type MasterTab =
@@ -64,6 +76,21 @@ export const MasterDataScreen: React.FC<MasterDataScreenProps> = ({
   const [field3, setField3] = useState('');
   const [field4, setField4] = useState('');
   const [field5, setField5] = useState('');
+  const [field6, setField6] = useState('');
+  const [field7, setField7] = useState<PersonType>('');
+  const [field8, setField8] = useState('');
+
+  // CSV import state (Clientes / Importadores)
+  const csvInputRef = useRef<HTMLInputElement>(null);
+  const [csvPreview, setCsvPreview] = useState<{
+    fileName: string;
+    rows: ParsedCsvImporterRow[];
+    skippedRows: number;
+  } | null>(null);
+  const [csvFeedback, setCsvFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     const u1 = importerRepository.subscribe(setImporters);
@@ -83,12 +110,52 @@ export const MasterDataScreen: React.FC<MasterDataScreenProps> = ({
     setField3('');
     setField4('');
     setField5('');
+    setField6('');
+    setField7('');
+    setField8('');
   };
 
   const handleTabChange = (tab: MasterTab) => {
     setActiveTab(tab);
     setSearch('');
     clearDraft();
+    setCsvPreview(null);
+    setCsvFeedback(null);
+  };
+
+  const handleCsvFileSelected = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setCsvFeedback(null);
+    try {
+      const text = await decodeCsvFileText(file);
+      const parsed = parseImportersCsvText(text);
+      setCsvPreview({
+        fileName: file.name,
+        rows: parsed.rows,
+        skippedRows: parsed.skippedRows,
+      });
+    } catch (err: any) {
+      setCsvPreview(null);
+      setCsvFeedback({
+        type: 'error',
+        message: err?.message || 'Não foi possível ler o arquivo CSV selecionado.',
+      });
+    }
+  };
+
+  const handleConfirmCsvImport = () => {
+    if (!csvPreview || csvPreview.rows.length === 0) return;
+    const result = importerRepository.bulkUpsert(csvPreview.rows);
+    setCsvPreview(null);
+    setCsvFeedback({
+      type: 'success',
+      message: `Importação concluída: ${result.added} cliente(s) adicionado(s) e ${result.updated} importador(es) duplicado(s) atualizado(s).`,
+    });
   };
 
   const tabs: { id: MasterTab; label: string; icon: any; count: number }[] = [
@@ -112,11 +179,15 @@ export const MasterDataScreen: React.FC<MasterDataScreenProps> = ({
     switch (activeTab) {
       case 'clientes':
         importerRepository.upsertFromProcess({
+          id: editingId || undefined,
+          codigoSenior: field8.trim(),
           cliente: field1.trim(),
+          nomeFantasia: field6.trim(),
           pais: field2.trim(),
           nomeContato: field3.trim(),
           numeroContato: field4.trim(),
           emailContato: field5.trim(),
+          tipoPessoa: field7,
         });
         break;
       case 'produtos':
@@ -268,31 +339,79 @@ export const MasterDataScreen: React.FC<MasterDataScreenProps> = ({
           onSubmit={handleSaveEntry}
           className="bg-zinc-950 p-5 rounded-2xl border border-zinc-800 space-y-3 text-xs"
         >
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-black text-white">
               {editingId ? 'Editar Registro' : 'Adicionar Novo Registro'}
             </h3>
-            {editingId && (
-              <button
-                type="button"
-                onClick={clearDraft}
-                className="text-zinc-400 hover:text-white inline-flex items-center gap-1 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>Cancelar edição</span>
-              </button>
-            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              {activeTab === 'clientes' && !editingId && (
+                <>
+                  <input
+                    ref={csvInputRef}
+                    type="file"
+                    accept=".csv,text/csv,text/plain"
+                    onChange={handleCsvFileSelected}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={downloadImportersCsvTemplate}
+                    title="Baixar planilha modelo CSV com os 8 campos"
+                    className="px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5 text-yellow-400" />
+                    <span>Modelo CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => csvInputRef.current?.click()}
+                    className="px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-yellow-400/50 text-yellow-400 font-extrabold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Importar CSV</span>
+                  </button>
+                </>
+              )}
+
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={clearDraft}
+                  className="text-zinc-400 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Cancelar edição</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div
+            className={`grid grid-cols-1 sm:grid-cols-2 ${
+              activeTab === 'clientes' ? 'lg:grid-cols-3' : 'lg:grid-cols-5'
+            } gap-3`}
+          >
             {activeTab === 'clientes' && (
               <>
+                <input
+                  placeholder="Código Senior"
+                  value={field8}
+                  onChange={(e) => setField8(e.target.value)}
+                  className="p-2.5 bg-zinc-900 border border-zinc-700 rounded-xl text-white font-mono"
+                />
                 <input
                   required
                   placeholder="Nome do Cliente / Importador *"
                   value={field1}
                   onChange={(e) => setField1(e.target.value)}
                   className="p-2.5 bg-zinc-900 border border-zinc-700 rounded-xl text-white font-semibold"
+                />
+                <input
+                  placeholder="Nome Fantasia"
+                  value={field6}
+                  onChange={(e) => setField6(e.target.value)}
+                  className="p-2.5 bg-zinc-900 border border-zinc-700 rounded-xl text-white"
                 />
                 <input
                   placeholder="País"
@@ -318,6 +437,15 @@ export const MasterDataScreen: React.FC<MasterDataScreenProps> = ({
                   onChange={(e) => setField5(e.target.value)}
                   className="p-2.5 bg-zinc-900 border border-zinc-700 rounded-xl text-white"
                 />
+                <select
+                  value={field7}
+                  onChange={(e) => setField7(e.target.value as PersonType)}
+                  className="p-2.5 bg-zinc-900 border border-zinc-700 rounded-xl text-white font-bold cursor-pointer"
+                >
+                  <option value="">Tipo (PF / PJ)</option>
+                  <option value="PF">PF — Pessoa Física</option>
+                  <option value="PJ">PJ — Pessoa Jurídica</option>
+                </select>
               </>
             )}
 
@@ -493,6 +621,144 @@ export const MasterDataScreen: React.FC<MasterDataScreenProps> = ({
         </form>
       )}
 
+      {/* CSV Import Feedback & Preview (Clientes / Importadores) */}
+      {activeTab === 'clientes' && csvFeedback && (
+        <div
+          className={`p-4 rounded-2xl border text-xs flex items-center justify-between gap-3 ${
+            csvFeedback.type === 'success'
+              ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-200'
+              : 'bg-rose-950/70 border-rose-500/50 text-rose-200'
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            {csvFeedback.type === 'success' ? (
+              <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            )}
+            <span className="font-bold">{csvFeedback.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCsvFeedback(null)}
+            className="p-1 text-zinc-400 hover:text-white cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {activeTab === 'clientes' && csvPreview && (() => {
+        const existingKeys = new Set(
+          importers.map((imp) => imp.cliente.trim().toLowerCase())
+        );
+        const seenInFile = new Set<string>();
+        const annotated = csvPreview.rows.map((row) => {
+          const key = row.cliente.trim().toLowerCase();
+          const isDuplicate = existingKeys.has(key) || seenInFile.has(key);
+          seenInFile.add(key);
+          return { ...row, isDuplicate };
+        });
+        const newCount = annotated.filter((r) => !r.isDuplicate).length;
+        const updateCount = annotated.filter((r) => r.isDuplicate).length;
+
+        return (
+          <div className="bg-zinc-950 p-5 rounded-2xl border border-yellow-400/50 space-y-4 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800 pb-3">
+              <div className="space-y-1">
+                <h4 className="text-sm font-black text-white flex items-center gap-2">
+                  <FileSpreadsheet className="w-4 h-4 text-yellow-400" />
+                  <span>Pré-visualização da Importação CSV — {csvPreview.fileName}</span>
+                </h4>
+                <p className="text-zinc-400">
+                  Clientes inéditos serão adicionados e importadores duplicados serão atualizados automaticamente.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-bold">
+                  +{newCount} Novo(s)
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 font-bold inline-flex items-center gap-1">
+                  <RefreshCw className="w-3 h-3" />
+                  {updateCount} Duplicado(s) p/ Atualizar
+                </span>
+                {csvPreview.skippedRows > 0 && (
+                  <span className="px-2.5 py-1 rounded-lg bg-zinc-800 text-zinc-400 font-bold">
+                    {csvPreview.skippedRows} linha(s) vazia(s) ignorada(s)
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="max-h-64 overflow-auto rounded-xl border border-zinc-800">
+              <table className="w-full text-left border-collapse">
+                <thead className="bg-zinc-900 text-zinc-400 uppercase text-[10px] tracking-wider sticky top-0">
+                  <tr>
+                    <th className="px-3 py-2.5">Ação</th>
+                    <th className="px-3 py-2.5">Código Senior</th>
+                    <th className="px-3 py-2.5">Cliente / Importador</th>
+                    <th className="px-3 py-2.5">Nome Fantasia</th>
+                    <th className="px-3 py-2.5">País</th>
+                    <th className="px-3 py-2.5">Nome do Contato</th>
+                    <th className="px-3 py-2.5">Telefone / WhatsApp</th>
+                    <th className="px-3 py-2.5">E-mail</th>
+                    <th className="px-3 py-2.5">Tipo</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/80">
+                  {annotated.slice(0, 50).map((row, idx) => (
+                    <tr key={idx} className="hover:bg-zinc-900/50">
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        {row.isDuplicate ? (
+                          <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/40 font-black text-[10px] uppercase">
+                            Atualizar
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 font-black text-[10px] uppercase">
+                            Novo
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-zinc-300">{row.codigoSenior || '—'}</td>
+                      <td className="px-3 py-2 font-bold text-white">{row.cliente}</td>
+                      <td className="px-3 py-2 text-zinc-300">{row.nomeFantasia || '—'}</td>
+                      <td className="px-3 py-2 text-zinc-300">{row.pais || '—'}</td>
+                      <td className="px-3 py-2 text-zinc-300">{row.nomeContato || '—'}</td>
+                      <td className="px-3 py-2 text-zinc-300">{row.numeroContato || '—'}</td>
+                      <td className="px-3 py-2 text-zinc-300">{row.emailContato || '—'}</td>
+                      <td className="px-3 py-2 text-zinc-300 font-bold">{row.tipoPessoa || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {annotated.length > 50 && (
+                <div className="px-3 py-2 bg-zinc-900 text-zinc-400 text-[11px] font-bold text-center border-t border-zinc-800">
+                  Mostrando os primeiros 50 de {annotated.length} registros do CSV.
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setCsvPreview(null)}
+                className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 font-bold text-xs cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmCsvImport}
+                className="px-4 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 text-black font-black text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>Confirmar Importação ({annotated.length} registros)</span>
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Records List */}
       <div className="bg-zinc-950 rounded-2xl border border-zinc-800 overflow-hidden">
         <div className="divide-y divide-zinc-800">
@@ -501,7 +767,10 @@ export const MasterDataScreen: React.FC<MasterDataScreenProps> = ({
               .filter(
                 (i) =>
                   !q ||
+                  (i.codigoSenior || '').toLowerCase().includes(q) ||
                   i.cliente.toLowerCase().includes(q) ||
+                  (i.nomeFantasia || '').toLowerCase().includes(q) ||
+                  (i.tipoPessoa || '').toLowerCase().includes(q) ||
                   i.pais.toLowerCase().includes(q) ||
                   i.nomeContato.toLowerCase().includes(q)
               )
@@ -511,7 +780,24 @@ export const MasterDataScreen: React.FC<MasterDataScreenProps> = ({
                   className="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-zinc-900/50 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="font-extrabold text-white text-sm">{imp.cliente}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {imp.codigoSenior && (
+                        <span className="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-700 text-zinc-300 font-mono font-bold text-[10px]">
+                          Senior: {imp.codigoSenior}
+                        </span>
+                      )}
+                      <p className="font-extrabold text-white text-sm">{imp.cliente}</p>
+                      {imp.nomeFantasia && (
+                        <span className="px-2 py-0.5 rounded-md bg-zinc-800 text-yellow-400 font-bold text-[10px]">
+                          {imp.nomeFantasia}
+                        </span>
+                      )}
+                      {imp.tipoPessoa && (
+                        <span className="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-700 text-zinc-200 font-black text-[10px] uppercase">
+                          {imp.tipoPessoa}
+                        </span>
+                      )}
+                    </div>
                     <p className="text-zinc-400 mt-0.5 truncate">
                       {[imp.pais, imp.nomeContato, imp.numeroContato, imp.emailContato]
                         .filter(Boolean)
@@ -523,11 +809,14 @@ export const MasterDataScreen: React.FC<MasterDataScreenProps> = ({
                       type="button"
                       onClick={() => {
                         setEditingId(imp.id);
+                        setField8(imp.codigoSenior || '');
                         setField1(imp.cliente);
+                        setField6(imp.nomeFantasia || '');
                         setField2(imp.pais);
                         setField3(imp.nomeContato);
                         setField4(imp.numeroContato);
                         setField5(imp.emailContato);
+                        setField7(imp.tipoPessoa || '');
                       }}
                       className="p-1.5 rounded-lg text-zinc-400 hover:text-yellow-400 hover:bg-zinc-800 cursor-pointer"
                       title="Carregar para edição"

@@ -8,6 +8,7 @@ import {
 import { checklistTemplateRepository } from '../../data/repository/ChecklistTemplateRepository';
 import { userRepository, User } from '../../data/repository/UserRepository';
 import { formatIsoToBR } from '../common/DatePickerInput';
+import { getOperationalTodayIso, formatOperationalDateBR } from '../../utils/dateUtils';
 import { Modal } from '../common/Modal';
 import { PrimaryButton, OutlinedButton } from '../common/Buttons';
 import {
@@ -75,7 +76,7 @@ export const ProcessChecklistPanel: React.FC<ProcessChecklistPanelProps> = ({
   const totalCount = items.length;
   const pendingCount = totalCount - completedCount;
   const progressPct = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getOperationalTodayIso();
 
   const visibleItems = items.filter((item) => {
     if (filterMode === 'PENDING') return !item.completed;
@@ -356,7 +357,7 @@ export const ProcessChecklistPanel: React.FC<ProcessChecklistPanelProps> = ({
                     {item.completed && item.completedAt && (
                       <p className="text-[11px] text-emerald-500/80 mt-0.5">
                         Concluída por {item.completedBy || 'Sistema'} em{' '}
-                        {new Date(item.completedAt).toLocaleDateString('pt-BR')}
+                        {formatOperationalDateBR(item.completedAt)}
                       </p>
                     )}
                   </div>

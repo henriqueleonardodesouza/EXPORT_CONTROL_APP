@@ -44,7 +44,7 @@ interface ProcessListScreenProps {
   onDuplicateProcess: (id: string) => void;
   onDeleteProcess: (id: string) => void;
   onNewProcess: () => void;
-  onMoveStatus: (processId: string, newStatus: ProcessStatus) => void;
+  onMoveStatus: (processId: string, newStatus: ProcessStatus, note?: string) => void;
   onToggleChecklistItem: (processId: string, itemId: string) => void;
   onQuickAddChecklistItem: (processId: string, title: string) => void;
 }
@@ -76,6 +76,8 @@ export const ProcessListScreen: React.FC<ProcessListScreenProps> = ({
     modal: 'ALL',
     dateFrom: '',
     dateTo: '',
+    embarqueFrom: '',
+    embarqueTo: '',
     search: initialSearchText,
     deadlineFilter: 'ALL',
     pendencyFilter: 'ALL',
@@ -86,15 +88,18 @@ export const ProcessListScreen: React.FC<ProcessListScreenProps> = ({
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(false);
 
   const uniqueClients = useMemo(
-    () => Array.from(new Set(processes.map((p) => p.cliente))).sort(),
+    () => Array.from(new Set(processes.map((p) => p.cliente).filter(Boolean))).sort(),
     [processes]
   );
   const uniqueCountries = useMemo(
-    () => Array.from(new Set(processes.map((p) => p.paisDestino))).sort(),
+    () =>
+      Array.from(
+        new Set(processes.map((p) => p.pais || p.paisDestino).filter(Boolean))
+      ).sort(),
     [processes]
   );
   const uniqueResponsibles = useMemo(
-    () => Array.from(new Set(processes.map((p) => p.responsavel))).sort(),
+    () => Array.from(new Set(processes.map((p) => p.responsavel).filter(Boolean))).sort(),
     [processes]
   );
 
@@ -173,6 +178,8 @@ export const ProcessListScreen: React.FC<ProcessListScreenProps> = ({
     (filter.deadlineFilter && filter.deadlineFilter !== 'ALL') ||
     (filter.pendencyFilter && filter.pendencyFilter !== 'ALL') ||
     Boolean(filter.onlyAlerts) ||
+    Boolean(filter.embarqueFrom) ||
+    Boolean(filter.embarqueTo) ||
     Boolean(filter.dateFrom) ||
     Boolean(filter.dateTo) ||
     Boolean(filter.search);
@@ -187,6 +194,8 @@ export const ProcessListScreen: React.FC<ProcessListScreenProps> = ({
       modal: 'ALL',
       dateFrom: '',
       dateTo: '',
+      embarqueFrom: '',
+      embarqueTo: '',
       search: '',
       deadlineFilter: 'ALL',
       pendencyFilter: 'ALL',
@@ -351,9 +360,11 @@ export const ProcessListScreen: React.FC<ProcessListScreenProps> = ({
                 className="w-full p-2 bg-zinc-900 border border-zinc-800 rounded-xl focus:bg-black focus:ring-2 focus:ring-yellow-400 text-xs text-white"
               >
                 <option value="ALL">Todos os Prazos</option>
-                <option value="COM_PRAZO">Com Deadline Definido</option>
-                <option value="ATRASADOS">Atrasados (Draft ou Carga)</option>
+                <option value="HOJE">Embarque Hoje</option>
                 <option value="PROXIMOS_7D">Vencendo nos Próximos 7 Dias</option>
+                <option value="PROXIMOS_30D">Vencendo nos Próximos 30 Dias</option>
+                <option value="ATRASADOS">Atrasados (Draft ou Carga)</option>
+                <option value="COM_PRAZO">Com Deadline Definido</option>
                 <option value="SEM_PRAZO">Sem Deadline (A definir)</option>
               </select>
             </div>
@@ -546,22 +557,30 @@ export const ProcessListScreen: React.FC<ProcessListScreenProps> = ({
       )}
 
       {/* Main Content By View Mode */}
-      {filteredProcesses.length === 0 ? (
-        <EmptyState
-          title="Nenhum processo encontrado"
-          description="Tente ajustar a palavra-chave da pesquisa ou os filtros de país, status, pendências e datas."
-          actionLabel="Criar Novo Processo"
-          onAction={onNewProcess}
-        />
-      ) : viewMode === 'kanban' ? (
+      {viewMode === 'kanban' ? (
         <KanbanBoard
           processes={filteredProcesses}
+          totalProcessesCount={processes.length}
           currency={currency}
+          filter={filter}
+          onFilterChange={setFilter}
+          onResetFilters={resetFilters}
+          hasActiveFilters={hasActiveFilters}
+          uniqueResponsibles={uniqueResponsibles}
+          uniqueClients={uniqueClients}
+          uniqueCountries={uniqueCountries}
           onViewProcess={onViewProcess}
           onMoveStatus={onMoveStatus}
           onToggleChecklistItem={onToggleChecklistItem}
           onQuickAddChecklistItem={onQuickAddChecklistItem}
           onNewProcess={onNewProcess}
+        />
+      ) : filteredProcesses.length === 0 ? (
+        <EmptyState
+          title="Nenhum processo encontrado"
+          description="Tente ajustar a palavra-chave da pesquisa ou os filtros de país, status, pendências e datas."
+          actionLabel="Criar Novo Processo"
+          onAction={onNewProcess}
         />
       ) : viewMode === 'grid' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">

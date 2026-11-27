@@ -3,6 +3,7 @@ import { Menu, Search, Users, UserCheck } from 'lucide-react';
 import { NavTab } from './Sidebar';
 import { Currency } from '../../types/exportProcess';
 import { User } from '../../data/repository/UserRepository';
+import { PWAInstallButton } from '../common/PWAInstallButton';
 
 interface HeaderProps {
   activeTab: NavTab;
@@ -30,6 +31,8 @@ export const Header: React.FC<HeaderProps> = ({
   const titles: Record<NavTab, { title: string; subtitle: string }> = {
     dashboard: { title: 'Dashboard Executivo', subtitle: 'Visão consolidada das operações de exportação em tempo real' },
     processes: { title: 'Processos de Exportação', subtitle: 'Controle visual em Kanban, cards operacionais e gestão de pendências' },
+    pendencies: { title: 'Central de Pendências', subtitle: 'Visão global de todas as tarefas, responsáveis e prazos de todos os processos' },
+    calendar: { title: 'Calendário Central de Exportações', subtitle: 'Programação unificada de embarques previstos e confirmados, deadlines e atividades' },
     files: { title: 'Central de Arquivos', subtitle: 'Pasta digital por processo com pesquisa rápida por número e categorias' },
     masterdata: { title: 'Cadastro Único', subtitle: 'Base unificada de importadores, produtos, portos, parceiros e responsáveis' },
     details: { title: 'Detalhes do Processo', subtitle: 'Informações gerais, checklist, arquivos, documentos e timeline' },
@@ -88,6 +91,8 @@ export const Header: React.FC<HeaderProps> = ({
             />
           </div>
         )}
+
+        <PWAInstallButton variant="header" />
 
         {/* Currency Switcher */}
         <div className="flex items-center bg-zinc-900 p-1 rounded-xl border border-zinc-800 text-xs font-bold">

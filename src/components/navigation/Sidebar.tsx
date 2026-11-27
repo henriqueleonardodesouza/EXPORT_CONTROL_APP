@@ -8,14 +8,13 @@ import {
   Settings, 
   Globe, 
   ChevronRight,
-  ShieldCheck,
   UserCheck,
-  ArrowRightLeft,
   Flame,
   Zap,
-  LogOut,
   FolderSearch,
-  Database
+  Database,
+  ListChecks,
+  CalendarDays
 } from 'lucide-react';
 import { User } from '../../data/repository/UserRepository';
 import { ProTorkLogo } from '../common/ProTorkLogo';
@@ -24,6 +23,8 @@ import { PWAInstallButton } from '../common/PWAInstallButton';
 export type NavTab = 
   | 'dashboard' 
   | 'processes' 
+  | 'pendencies'
+  | 'calendar'
   | 'files'
   | 'masterdata'
   | 'details' 
@@ -37,6 +38,8 @@ interface SidebarProps {
   activeTab: NavTab;
   onTabChange: (tab: NavTab) => void;
   activeProcessesCount?: number;
+  pendingTasksCount?: number;
+  overdueTasksCount?: number;
   isOpenMobile?: boolean;
   onCloseMobile?: () => void;
   activeUser?: User;
@@ -48,11 +51,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   onTabChange,
   activeProcessesCount = 0,
+  pendingTasksCount = 0,
+  overdueTasksCount = 0,
   isOpenMobile = false,
   onCloseMobile,
-  activeUser,
-  onOpenUserModal,
-  onLogout,
 }) => {
   const navItems = [
     {
@@ -66,6 +68,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Processos de Exportação',
       icon: FolderKanban,
       badge: activeProcessesCount > 0 ? activeProcessesCount : null,
+      isAlert: false,
+    },
+    {
+      id: 'pendencies' as NavTab,
+      label: 'Central de Pendências',
+      icon: ListChecks,
+      badge: pendingTasksCount > 0 ? pendingTasksCount : null,
+      isAlert: overdueTasksCount > 0,
+    },
+    {
+      id: 'calendar' as NavTab,
+      label: 'Calendário Central',
+      icon: CalendarDays,
+      badge: null,
     },
     {
       id: 'files' as NavTab,
@@ -96,15 +112,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Settings,
     },
   ];
-
-  const userInitials = activeUser
-    ? activeUser.name
-        .split(' ')
-        .map((n) => n[0])
-        .join('')
-        .substring(0, 2)
-        .toUpperCase()
-    : 'PT';
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-zinc-950 text-zinc-300 w-64 shrink-0 border-r border-zinc-800 selection:bg-yellow-400 selection:text-black">
@@ -145,9 +152,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
               {item.badge !== null && item.badge !== undefined && (
                 <span
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-black tracking-wider uppercase ${
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-black tracking-wider uppercase tabular-nums ${
                     item.badge === 'PRO'
                       ? 'bg-yellow-400 text-black font-black'
+                      : 'isAlert' in item && item.isAlert
+                      ? 'bg-rose-950 text-rose-300 border border-rose-500/50'
                       : 'bg-zinc-800 text-zinc-200 border border-zinc-700'
                   }`}
                 >
@@ -159,62 +168,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </div>
 
-      {/* Pro Tork Racing Compliance Box */}
-      <div className="p-3.5 m-3 rounded-2xl bg-zinc-900/90 border border-yellow-500/20 text-xs space-y-2 relative overflow-hidden group">
-        <div className="absolute top-0 right-0 w-16 h-16 bg-yellow-400/5 rounded-full blur-xl pointer-events-none group-hover:bg-yellow-400/10 transition-colors"></div>
-        <div className="flex items-center space-x-2 text-yellow-400 font-extrabold text-xs">
-          <ShieldCheck className="w-4 h-4 text-yellow-400" />
-          <span>PRO TORK SISCOMEX</span>
-        </div>
-        <p className="text-zinc-400 text-[11px] leading-relaxed">
-          Sincronização oficial de DU-E, LPCO, desembaraço e certificados de exportação.
-        </p>
-      </div>
-
-      {/* Footer User Info, Offline Install & Switcher */}
-      <div className="p-3 border-t border-zinc-800 bg-black space-y-2">
+      {/* PWA Install Footer */}
+      <div className="p-3 border-t border-zinc-800/80 bg-zinc-950/90">
         <PWAInstallButton variant="sidebar" />
-        <button
-          onClick={onOpenUserModal}
-          className="w-full flex items-center justify-between p-2 rounded-xl hover:bg-zinc-900 transition-colors text-left cursor-pointer group"
-          title="Gerenciar perfil e usuários"
-        >
-          <div className="flex items-center space-x-3 truncate">
-            {activeUser?.avatarUrl ? (
-              <img
-                src={activeUser.avatarUrl}
-                alt={activeUser.name}
-                referrerPolicy="no-referrer"
-                className="w-8 h-8 rounded-full object-cover shrink-0 border border-yellow-400 shadow-sm"
-              />
-            ) : (
-              <div
-                className={`w-8 h-8 rounded-full ${
-                  activeUser?.avatarBg || 'bg-yellow-400'
-                } ${activeUser?.avatarBg?.includes('yellow') ? 'text-black' : 'text-white'} font-black flex items-center justify-center text-xs shrink-0 shadow-2xs`}
-              >
-                {userInitials}
-              </div>
-            )}
-            <div className="truncate">
-              <p className="text-xs font-bold text-white truncate flex items-center space-x-1">
-                <span>{activeUser?.name || 'Henrique'}</span>
-              </p>
-              <p className="text-[10px] text-zinc-400 truncate">{activeUser?.role || 'Administrador Comex'}</p>
-            </div>
-          </div>
-          <ArrowRightLeft className="w-3.5 h-3.5 text-zinc-400 group-hover:text-yellow-400 shrink-0 ml-1" />
-        </button>
-
-        {onLogout && (
-          <button
-            onClick={onLogout}
-            className="w-full flex items-center justify-center space-x-2 py-2 px-3 rounded-xl bg-zinc-900/80 hover:bg-rose-950/70 border border-zinc-800 hover:border-rose-700/60 text-zinc-400 hover:text-rose-300 text-xs font-bold transition-colors cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Sair do Sistema</span>
-          </button>
-        )}
       </div>
     </div>
   );

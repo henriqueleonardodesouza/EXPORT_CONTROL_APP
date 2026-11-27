@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { getOperationalTodayIso, getOperationalCalendarParts } from '../../utils/dateUtils';
 
 interface DatePickerInputProps {
   value?: string; // Expects YYYY-MM-DD (or empty string)
@@ -66,8 +67,8 @@ export const DatePickerInput: React.FC<DatePickerInputProps> = ({
       const [y, m] = value.split('-').map(Number);
       return { year: y, month: m - 1 };
     }
-    const now = new Date();
-    return { year: now.getFullYear(), month: now.getMonth() };
+    const parts = getOperationalCalendarParts();
+    return { year: parts.year, month: parts.monthIndex };
   })();
 
   const [viewYear, setViewYear] = useState<number>(initialDate.year);
@@ -191,13 +192,13 @@ export const DatePickerInput: React.FC<DatePickerInputProps> = ({
   };
 
   const handleSelectToday = () => {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = now.getMonth() + 1;
-    const d = now.getDate();
-    const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const parts = getOperationalCalendarParts();
+    const y = parts.year;
+    const m = parts.monthIndex + 1;
+    const d = parts.day;
+    const iso = getOperationalTodayIso();
     setViewYear(y);
-    setViewMonth(m - 1);
+    setViewMonth(parts.monthIndex);
     setTextValue(`${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`);
     setIsInvalidInput(false);
     onChange(iso);
@@ -214,7 +215,7 @@ export const DatePickerInput: React.FC<DatePickerInputProps> = ({
   // Calendar grid computation
   const firstDayOfMonth = new Date(viewYear, viewMonth, 1).getDay();
   const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-  const todayIso = new Date().toISOString().split('T')[0];
+  const todayIso = getOperationalTodayIso();
 
   const calendarCells: (number | null)[] = [];
   for (let i = 0; i < firstDayOfMonth; i++) {

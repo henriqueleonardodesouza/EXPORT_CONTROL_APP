@@ -11,6 +11,7 @@ import { filterAndSortProcesses } from '../../domain/usecases/exportUseCases';
 import { StatCard } from '../common/StatCard';
 import { StatusBadge, IncotermBadge, ModalBadge } from '../common/Badge';
 import { formatIsoToBR } from '../common/DatePickerInput';
+import { getOperationalTodayIso } from '../../utils/dateUtils';
 import { PrimaryButton, OutlinedButton } from '../common/Buttons';
 import { DashboardPresentationMode } from './DashboardPresentationMode';
 import { 
@@ -395,7 +396,7 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({
                   ]
                     .filter(Boolean)
                     .join(' ');
-                  const todayStr = new Date().toISOString().split('T')[0];
+                  const todayStr = getOperationalTodayIso();
                   const isFinished =
                     p.status === ProcessStatus.FINALIZADO || p.status === ProcessStatus.CANCELADO;
                   const draftLate = Boolean(!isFinished && p.embarque && p.embarque < todayStr);

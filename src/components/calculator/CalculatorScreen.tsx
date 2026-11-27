@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Calculator, Info, RotateCcw, Landmark, RefreshCw } from 'lucide-react';
 import { OutlinedButton } from '../common/Buttons';
 import { FormattedNumberInput } from '../common/FormattedNumberInput';
+import { OPERATIONAL_TIMEZONE } from '../../utils/dateUtils';
 
 function parseBrDateToIso(brDate: string): string {
   const parts = brDate.split('/');
@@ -53,6 +54,7 @@ export const CalculatorScreen: React.FC = () => {
             rate: parsedRate,
             date: targetEntry.data,
             updatedAt: new Date().toLocaleTimeString('pt-BR', {
+              timeZone: OPERATIONAL_TIMEZONE,
               hour: '2-digit',
               minute: '2-digit',
               second: '2-digit',
