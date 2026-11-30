@@ -1,6 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import {
   ExportProcess,
+  FxRatesSnapshot,
+  PIPELINE_STAGE_ORDER,
   ProcessFilter,
   SortOption,
   ProcessStatus,
@@ -13,6 +15,8 @@ import {
   getLocalTodayIso,
   getProcessAlertInfo,
 } from '../../domain/usecases/exportUseCases';
+import { convertCurrency, DEFAULT_FX_RATES } from '../../domain/usecases/ptaxUseCases';
+import { exportFilteredProcessesExcel } from '../../utils/excelReportExporter';
 import { ProcessCard } from './ProcessCard';
 import { KanbanBoard } from './KanbanBoard';
 import { ChecklistTemplatesModal } from './ChecklistManager';
@@ -33,16 +37,19 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  FileSpreadsheet,
 } from 'lucide-react';
 
 interface ProcessListScreenProps {
   processes: ExportProcess[];
   currency: Currency;
+  fxRates?: FxRatesSnapshot;
   initialSearchText?: string;
   onViewProcess: (id: string) => void;
   onEditProcess: (id: string) => void;
   onDuplicateProcess: (id: string) => void;
   onDeleteProcess: (id: string) => void;
+  canDeleteProcess?: boolean;
   onNewProcess: () => void;
   onMoveStatus: (processId: string, newStatus: ProcessStatus, note?: string) => void;
   onToggleChecklistItem: (processId: string, itemId: string) => void;
@@ -54,11 +61,13 @@ type ViewMode = 'kanban' | 'grid' | 'pendencias';
 export const ProcessListScreen: React.FC<ProcessListScreenProps> = ({
   processes,
   currency,
+  fxRates = DEFAULT_FX_RATES,
   initialSearchText = '',
   onViewProcess,
   onEditProcess,
   onDuplicateProcess,
   onDeleteProcess,
+  canDeleteProcess = true,
   onNewProcess,
   onMoveStatus,
   onToggleChecklistItem,
@@ -108,8 +117,11 @@ export const ProcessListScreen: React.FC<ProcessListScreenProps> = ({
   }, [processes, filter, sortOption]);
 
   const totalFilteredFOB = useMemo(() => {
-    return filteredProcesses.reduce((acc, curr) => acc + (curr.valorFOB || 0), 0);
-  }, [filteredProcesses]);
+    return filteredProcesses.reduce(
+      (acc, curr) => acc + convertCurrency(curr.valorFOB || 0, curr.moeda || 'USD', currency, fxRates),
+      0
+    );
+  }, [filteredProcesses, currency, fxRates]);
 
   const alertSummary = useMemo(() => {
     const todayStr = getLocalTodayIso();
@@ -275,6 +287,14 @@ export const ProcessListScreen: React.FC<ProcessListScreenProps> = ({
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <OutlinedButton
+              icon={<FileSpreadsheet className="w-4 h-4 text-emerald-400" />}
+              onClick={() => void exportFilteredProcessesExcel(filteredProcesses, currency, fxRates)}
+              className="!border-emerald-700/60 !bg-zinc-900 !text-emerald-300 hover:!border-emerald-500 font-bold"
+            >
+              Exportar Excel
+            </OutlinedButton>
+
+            <OutlinedButton
               icon={<Settings2 className="w-4 h-4" />}
               onClick={() => setIsTemplatesModalOpen(true)}
               className="!border-zinc-700 !bg-zinc-900 !text-zinc-200 hover:!border-yellow-500 font-bold"
@@ -379,11 +399,18 @@ export const ProcessListScreen: React.FC<ProcessListScreenProps> = ({
                 className="w-full p-2 bg-zinc-900 border border-zinc-800 rounded-xl focus:bg-black focus:ring-2 focus:ring-yellow-400 text-xs text-white"
               >
                 <option value="ALL">Todos os Status</option>
-                {Object.values(ProcessStatus).map((st) => (
+                {PIPELINE_STAGE_ORDER.map((st) => (
                   <option key={st} value={st}>
                     {STATUS_CONFIGS[st].label}
                   </option>
                 ))}
+                {[ProcessStatus.EM_ANALISE, ProcessStatus.DESEMBARACO]
+                  .filter((st) => processes.some((p) => p.status === st))
+                  .map((st) => (
+                    <option key={st} value={st}>
+                      {STATUS_CONFIGS[st].label}
+                    </option>
+                  ))}
               </select>
             </div>
 
@@ -562,6 +589,7 @@ export const ProcessListScreen: React.FC<ProcessListScreenProps> = ({
           processes={filteredProcesses}
           totalProcessesCount={processes.length}
           currency={currency}
+          fxRates={fxRates}
           filter={filter}
           onFilterChange={setFilter}
           onResetFilters={resetFilters}
@@ -589,10 +617,12 @@ export const ProcessListScreen: React.FC<ProcessListScreenProps> = ({
               key={p.id}
               process={p}
               currency={currency}
+              fxRates={fxRates}
               onView={onViewProcess}
               onEdit={onEditProcess}
               onDuplicate={onDuplicateProcess}
               onDelete={onDeleteProcess}
+              canDelete={canDeleteProcess}
               onToggleChecklistItem={onToggleChecklistItem}
             />
           ))}

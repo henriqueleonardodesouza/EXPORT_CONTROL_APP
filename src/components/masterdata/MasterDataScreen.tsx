@@ -16,6 +16,8 @@ import {
   parseImportersCsvText,
   ParsedCsvImporterRow,
 } from '../../utils/importerCsv';
+import { getErrorMessage } from '../../utils/errorUtils';
+import type { LucideIcon } from 'lucide-react';
 import {
   Database,
   Users,
@@ -139,11 +141,11 @@ export const MasterDataScreen: React.FC<MasterDataScreenProps> = ({
         rows: parsed.rows,
         skippedRows: parsed.skippedRows,
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       setCsvPreview(null);
       setCsvFeedback({
         type: 'error',
-        message: err?.message || 'Não foi possível ler o arquivo CSV selecionado.',
+        message: getErrorMessage(err, 'Não foi possível ler o arquivo CSV selecionado.'),
       });
     }
   };
@@ -158,7 +160,7 @@ export const MasterDataScreen: React.FC<MasterDataScreenProps> = ({
     });
   };
 
-  const tabs: { id: MasterTab; label: string; icon: any; count: number }[] = [
+  const tabs: { id: MasterTab; label: string; icon: LucideIcon; count: number }[] = [
     { id: 'clientes', label: 'Clientes / Importadores', icon: Users, count: importers.length },
     { id: 'produtos', label: 'Produtos', icon: Package, count: store.produtos.length },
     { id: 'paises', label: 'Países', icon: Globe, count: store.paises.length },

@@ -260,7 +260,7 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({
                   tickFormatter={(val) => `$${(val / 1000).toFixed(0)}k`}
                 />
                 <Tooltip
-                  formatter={(val: any) => [formatMoney(Number(val)), 'Valor FOB']}
+                  formatter={(val) => [formatMoney(Number(val ?? 0)), 'Valor FOB']}
                   labelStyle={{ fontWeight: 'bold', color: '#FACC15' }}
                   contentStyle={{ backgroundColor: '#18181B', borderRadius: '12px', border: '1px solid #27272A', color: '#FFFFFF' }}
                 />
@@ -294,7 +294,7 @@ export const ExecutiveDashboard: React.FC<ExecutiveDashboardProps> = ({
                   ))}
                 </Pie>
                 <Tooltip
-                  formatter={(val: any, name: any) => [`${val} processo(s)`, name]}
+                  formatter={(val, name) => [`${val ?? 0} processo(s)`, String(name ?? '')]}
                   contentStyle={{ backgroundColor: '#18181B', borderRadius: '12px', border: '1px solid #27272A', color: '#FFFFFF' }}
                 />
               </PieChart>

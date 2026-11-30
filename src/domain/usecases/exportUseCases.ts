@@ -1,11 +1,13 @@
-import { 
-  ExportProcess, 
-  KPIStats, 
-  ProcessFilter, 
-  SortOption, 
-  ProcessStatus, 
+import {
+  Currency,
+  ExportProcess,
+  FxRatesSnapshot,
+  KPIStats,
+  ProcessFilter,
+  SortOption,
+  ProcessStatus,
   FormValidationResult,
-  TransportModal
+  TransportModal,
 } from '../../types/exportProcess';
 import {
   addDaysToOperationalIso,
@@ -16,6 +18,11 @@ import {
   getOperationalTodayIso,
   parseOperationalIsoDayMs,
 } from '../../utils/dateUtils';
+import { convertCurrency, DEFAULT_FX_RATES } from './ptaxUseCases';
+import {
+  calculateDemurrageStatus,
+  calculateProcessMargin,
+} from './operationalRulesUseCases';
 
 export function calculateCIF(fob: number, frete: number, seguro: number): number {
   const safeFob = Math.max(0, Number(fob) || 0);
@@ -111,10 +118,14 @@ export function getLocalTodayIso(): string {
 export interface ProcessAlertInfo {
   hasAlert: boolean;
   isShipmentOverdue: boolean;
+  isDraftOverdue: boolean;
+  isCargaOverdue: boolean;
   shipmentDate: string;
   shipmentDaysOverdue: number;
   overdueTasksCount: number;
   overdueTaskIds: string[];
+  overdueInstallmentsCount: number;
+  isDemurrageExpired: boolean;
   reasons: string[];
 }
 
@@ -122,7 +133,7 @@ export function getProcessAlertInfo(
   p: ExportProcess,
   todayStr: string = getLocalTodayIso()
 ): ProcessAlertInfo {
-  const shipmentDate = p.previsaoEmbarque || p.embarque || p.previsao || '';
+  const shipmentDate = p.previsaoEmbarque || p.etd || p.embarque || p.previsao || '';
   const isClosed =
     p.status === ProcessStatus.FINALIZADO || p.status === ProcessStatus.CANCELADO;
 
@@ -130,15 +141,24 @@ export function getProcessAlertInfo(
     return {
       hasAlert: false,
       isShipmentOverdue: false,
+      isDraftOverdue: false,
+      isCargaOverdue: false,
       shipmentDate,
       shipmentDaysOverdue: 0,
       overdueTasksCount: 0,
       overdueTaskIds: [],
+      overdueInstallmentsCount: 0,
+      isDemurrageExpired: false,
       reasons: [],
     };
   }
 
   const isShipmentConfirmed = Boolean(p.dataEmbarqueEfetiva);
+  const draftDate = p.embarque || p.deadlineDraft || '';
+  const cargaDate = p.previsao || p.deadlineCarga || '';
+
+  const isDraftOverdue = Boolean(!isShipmentConfirmed && draftDate && draftDate < todayStr);
+  const isCargaOverdue = Boolean(!isShipmentConfirmed && cargaDate && cargaDate < todayStr);
   const isShipmentOverdue = Boolean(!isShipmentConfirmed && shipmentDate && shipmentDate < todayStr);
   let shipmentDaysOverdue = 0;
   if (isShipmentOverdue) {
@@ -150,6 +170,13 @@ export function getProcessAlertInfo(
   );
   const overdueTaskIds = overdueTasks.map((t) => t.id);
 
+  const overdueInstallments = (p.recebimento?.parcelas || []).filter(
+    (parc) => !parc.pago && Boolean(parc.dataVencimento && parc.dataVencimento < todayStr)
+  );
+
+  const demurrage = calculateDemurrageStatus(p, todayStr);
+  const isDemurrageExpired = demurrage.isExpired;
+
   const reasons: string[] = [];
   if (isShipmentOverdue) {
     reasons.push(
@@ -158,6 +185,12 @@ export function getProcessAlertInfo(
         : `Embarque previsto vencido há ${shipmentDaysOverdue} dias`
     );
   }
+  if (isDraftOverdue && draftDate !== shipmentDate) {
+    reasons.push('Deadline Draft vencido');
+  }
+  if (isCargaOverdue && cargaDate !== shipmentDate) {
+    reasons.push('Deadline Carga vencido');
+  }
   if (overdueTasks.length > 0) {
     reasons.push(
       overdueTasks.length === 1
@@ -165,14 +198,34 @@ export function getProcessAlertInfo(
         : `${overdueTasks.length} tarefas de checklist vencidas`
     );
   }
+  if (overdueInstallments.length > 0) {
+    reasons.push(
+      overdueInstallments.length === 1
+        ? '1 parcela financeira vencida'
+        : `${overdueInstallments.length} parcelas financeiras vencidas`
+    );
+  }
+  if (isDemurrageExpired) {
+    reasons.push(`Free Time vencido há ${demurrage.expiredDays}d`);
+  }
 
   return {
-    hasAlert: isShipmentOverdue || overdueTasks.length > 0,
+    hasAlert:
+      isShipmentOverdue ||
+      isDraftOverdue ||
+      isCargaOverdue ||
+      overdueTasks.length > 0 ||
+      overdueInstallments.length > 0 ||
+      isDemurrageExpired,
     isShipmentOverdue,
+    isDraftOverdue,
+    isCargaOverdue,
     shipmentDate,
     shipmentDaysOverdue,
     overdueTasksCount: overdueTasks.length,
     overdueTaskIds,
+    overdueInstallmentsCount: overdueInstallments.length,
+    isDemurrageExpired,
     reasons,
   };
 }
@@ -290,7 +343,11 @@ export function getEarliestDeadlineTimestamp(p: ExportProcess): number {
   return Math.min(draftTs, cargaTs);
 }
 
-export function calculateKPIs(processes: ExportProcess[]): KPIStats {
+export function calculateKPIs(
+  processes: ExportProcess[],
+  displayCurrency: Currency = 'USD',
+  fxRates: FxRatesSnapshot = DEFAULT_FX_RATES
+): KPIStats {
   const totalProcessos = processes.length;
   const todayStr = getOperationalTodayIso();
 
@@ -305,6 +362,12 @@ export function calculateKPIs(processes: ExportProcess[]): KPIStats {
   let seguroRealizadoTotal = 0;
   let valorCIFRealizadoTotal = 0;
   let processosComRealizado = 0;
+  let custoRealTotal = 0;
+  let marginWeightedSum = 0;
+  let marginWeightedFobBase = 0;
+  let parcelasVencidasCount = 0;
+  let parcelasVencidasTotal = 0;
+  let demurrageExpiradosCount = 0;
   let concluidos = 0;
   let cancelados = 0;
   let emAtraso = 0;
@@ -326,28 +389,45 @@ export function calculateKPIs(processes: ExportProcess[]): KPIStats {
   const monthMap: Record<string, { valueFOB: number; count: number }> = {};
 
   processes.forEach((p) => {
-    // Totals
+    const procCurrency: Currency = p.moeda || 'USD';
+    const conv = (amount: number) => convertCurrency(amount, procCurrency, displayCurrency, fxRates);
+    const convertedFOB = conv(p.valorFOB || 0);
+
+    // Totals (normalizados na moeda selecionada)
     if (p.status !== ProcessStatus.CANCELADO) {
       const fin = resolveProcessFinancials(p);
-      valorFOBTotal += fin.valorFOB;
-      valorCIFTotal += fin.valorCIFVigente;
-      freteTotal += fin.freteVigente;
-      seguroTotal += fin.seguroVigente;
-      freteEstimadoTotal += fin.freteEstimado;
-      seguroEstimadoTotal += fin.seguroEstimado;
-      valorCIFEstimadoTotal += fin.valorCIFEstimado;
+      valorFOBTotal += conv(fin.valorFOB);
+      valorCIFTotal += conv(fin.valorCIFVigente);
+      freteTotal += conv(fin.freteVigente);
+      seguroTotal += conv(fin.seguroVigente);
+      freteEstimadoTotal += conv(fin.freteEstimado);
+      seguroEstimadoTotal += conv(fin.seguroEstimado);
+      valorCIFEstimadoTotal += conv(fin.valorCIFEstimado);
       if (fin.hasRealizado) {
         processosComRealizado++;
-        freteRealizadoTotal += fin.freteVigente;
-        seguroRealizadoTotal += fin.seguroVigente;
-        valorCIFRealizadoTotal += fin.valorCIFRealizado ?? fin.valorCIFVigente;
+        freteRealizadoTotal += conv(fin.freteVigente);
+        seguroRealizadoTotal += conv(fin.seguroVigente);
+        valorCIFRealizadoTotal += conv(fin.valorCIFRealizado ?? fin.valorCIFVigente);
       }
+
+      const margin = calculateProcessMargin(p, displayCurrency, fxRates);
+      if (margin.hasCosts) {
+        custoRealTotal += margin.custoTotalReais;
+        marginWeightedSum += margin.netMarginValue;
+        marginWeightedFobBase += margin.receitaFOB;
+      }
+
+      (p.recebimento?.parcelas || []).forEach((parc) => {
+        if (!parc.pago && parc.dataVencimento && parc.dataVencimento < todayStr) {
+          parcelasVencidasCount++;
+          parcelasVencidasTotal += conv(parc.valorMoedaOriginal || 0);
+        }
+      });
     }
 
     // Counts by status
     if (p.status === ProcessStatus.FINALIZADO) {
       concluidos++;
-      // Calculate lead time
       if (p.abertura && p.conclusao) {
         const diffDays = Math.max(1, diffOperationalCalendarDays(p.abertura, p.conclusao));
         totalLeadTimeDays += diffDays;
@@ -356,31 +436,38 @@ export function calculateKPIs(processes: ExportProcess[]): KPIStats {
     } else if (p.status === ProcessStatus.CANCELADO) {
       cancelados++;
     } else {
-      // Check for delays: if estimated completion or shipment date is past today
-      if (p.previsao && p.previsao < todayStr) {
+      const alertInfo = getProcessAlertInfo(p, todayStr);
+      if (alertInfo.hasAlert) {
         emAtraso++;
+      }
+      if (alertInfo.isDemurrageExpired) {
+        demurrageExpiradosCount++;
       }
     }
 
-    // Clients & Countries
-    if (p.cliente) {
+    // Clients & Countries (em moeda normalizada)
+    if (p.cliente && p.status !== ProcessStatus.CANCELADO) {
       activeClientsSet.add(p.cliente.trim());
       const cName = p.cliente.trim();
       if (!clientFobMap[cName]) {
         clientFobMap[cName] = { totalFOB: 0, count: 0 };
       }
-      clientFobMap[cName].totalFOB += p.valorFOB || 0;
+      clientFobMap[cName].totalFOB += convertedFOB;
       clientFobMap[cName].count += 1;
+    } else if (p.cliente) {
+      activeClientsSet.add(p.cliente.trim());
     }
 
-    if (p.paisDestino) {
+    if (p.paisDestino && p.status !== ProcessStatus.CANCELADO) {
       activeCountriesSet.add(p.paisDestino.trim());
       const country = p.paisDestino.trim();
       if (!countryFobMap[country]) {
         countryFobMap[country] = { totalFOB: 0, count: 0 };
       }
-      countryFobMap[country].totalFOB += p.valorFOB || 0;
+      countryFobMap[country].totalFOB += convertedFOB;
       countryFobMap[country].count += 1;
+    } else if (p.paisDestino) {
+      activeCountriesSet.add(p.paisDestino.trim());
     }
 
     // Modals
@@ -395,15 +482,23 @@ export function calculateKPIs(processes: ExportProcess[]): KPIStats {
         if (!monthMap[monthKey]) {
           monthMap[monthKey] = { valueFOB: 0, count: 0 };
         }
-        monthMap[monthKey].valueFOB += p.valorFOB || 0;
+        if (p.status !== ProcessStatus.CANCELADO) {
+          monthMap[monthKey].valueFOB += convertedFOB;
+        }
         monthMap[monthKey].count += 1;
       }
     }
   });
 
+  const round2 = (n: number) => Math.round(n * 100) / 100;
   const processosAtivos = totalProcessos - concluidos - cancelados;
-  const tempoMedioDias = leadTimeCount > 0 ? Math.round(totalLeadTimeDays / leadTimeCount) : 18;
-  const ticketMedioFOB = totalProcessos > 0 ? Math.round(valorFOBTotal / Math.max(1, totalProcessos - cancelados)) : 0;
+  const tempoMedioDias = leadTimeCount > 0 ? Math.round(totalLeadTimeDays / leadTimeCount) : null;
+  const ticketMedioFOB =
+    totalProcessos > 0 ? Math.round(valorFOBTotal / Math.max(1, totalProcessos - cancelados)) : 0;
+  const margemMediaPercent =
+    marginWeightedFobBase > 0
+      ? Math.round((marginWeightedSum / marginWeightedFobBase) * 1000) / 10
+      : null;
 
   // Format Top Clientes
   const topClientes = Object.entries(clientFobMap)
@@ -426,7 +521,7 @@ export function calculateKPIs(processes: ExportProcess[]): KPIStats {
       return {
         monthKey: month,
         month: monthLabel,
-        valueFOB: data.valueFOB,
+        valueFOB: round2(data.valueFOB),
         count: data.count,
       };
     })
@@ -438,18 +533,24 @@ export function calculateKPIs(processes: ExportProcess[]): KPIStats {
     concluidos,
     cancelados,
     emAtraso,
-    valorFOBTotal,
-    valorCIFTotal,
-    freteTotal,
-    seguroTotal,
-    freteEstimadoTotal,
-    seguroEstimadoTotal,
-    valorCIFEstimadoTotal,
-    freteRealizadoTotal,
-    seguroRealizadoTotal,
-    valorCIFRealizadoTotal,
+    valorFOBTotal: round2(valorFOBTotal),
+    valorCIFTotal: round2(valorCIFTotal),
+    freteTotal: round2(freteTotal),
+    seguroTotal: round2(seguroTotal),
+    freteEstimadoTotal: round2(freteEstimadoTotal),
+    seguroEstimadoTotal: round2(seguroEstimadoTotal),
+    valorCIFEstimadoTotal: round2(valorCIFEstimadoTotal),
+    freteRealizadoTotal: round2(freteRealizadoTotal),
+    seguroRealizadoTotal: round2(seguroRealizadoTotal),
+    valorCIFRealizadoTotal: round2(valorCIFRealizadoTotal),
     processosComRealizado,
     tempoMedioDias,
+    displayCurrency,
+    custoRealTotal: round2(custoRealTotal),
+    margemMediaPercent,
+    parcelasVencidasCount,
+    parcelasVencidasTotal: round2(parcelasVencidasTotal),
+    demurrageExpiradosCount,
     clientesAtivos: activeClientsSet.size,
     paisesAtendidos: activeCountriesSet.size,
     ticketMedioFOB,
@@ -467,13 +568,14 @@ export function filterAndSortProcesses(
 ): ExportProcess[] {
   let result = [...processes];
 
-  // 1. Text search
+  // 1. Text search (inclui container, DU-E, NF-e, BL, navio, código cliente e itens)
   if (filter.search.trim()) {
     const q = filter.search.toLowerCase().trim();
     result = result.filter(
       (p) =>
         p.id.toLowerCase().includes(q) ||
         p.cliente.toLowerCase().includes(q) ||
+        (p.codigoCliente || '').toLowerCase().includes(q) ||
         (p.produto || '').toLowerCase().includes(q) ||
         (p.proforma?.name || '').toLowerCase().includes(q) ||
         p.paisDestino.toLowerCase().includes(q) ||
@@ -490,6 +592,22 @@ export function filterAndSortProcesses(
         (p.cargas || '').toLowerCase().includes(q) ||
         (p.booking || '').toLowerCase().includes(q) ||
         (p.portoEmbarque || '').toLowerCase().includes(q) ||
+        (p.dueNumero || '').toLowerCase().includes(q) ||
+        (p.nfeNumero || '').toLowerCase().includes(q) ||
+        (p.nfeChave || '').toLowerCase().includes(q) ||
+        (p.blNumero || '').toLowerCase().includes(q) ||
+        (p.navioViagemVoo || '').toLowerCase().includes(q) ||
+        (p.containers || []).some(
+          (c) =>
+            c.numero.toLowerCase().includes(q) ||
+            c.lacre.toLowerCase().includes(q)
+        ) ||
+        (p.itensPedido || []).some(
+          (item) =>
+            (item.codigo || '').toLowerCase().includes(q) ||
+            item.descricao.toLowerCase().includes(q) ||
+            (item.ncm || '').toLowerCase().includes(q)
+        ) ||
         (p.arquivos || []).some((f) => f.name.toLowerCase().includes(q)) ||
         (p.checklist || []).some((c) => c.title.toLowerCase().includes(q))
     );
@@ -565,16 +683,7 @@ export function filterAndSortProcesses(
         return p.previsaoEmbarque === todayStr || p.embarque === todayStr || p.previsao === todayStr;
       });
     } else if (filter.deadlineFilter === 'ATRASADOS') {
-      result = result.filter((p) => {
-        if (p.status === ProcessStatus.FINALIZADO || p.status === ProcessStatus.CANCELADO) {
-          return false;
-        }
-        const shipForecast = p.previsaoEmbarque || '';
-        const forecastOverdue = Boolean(!p.dataEmbarqueEfetiva && shipForecast && shipForecast < todayStr);
-        return Boolean(
-          forecastOverdue || (p.embarque && p.embarque < todayStr) || (p.previsao && p.previsao < todayStr)
-        );
-      });
+      result = result.filter((p) => getProcessAlertInfo(p, todayStr).hasAlert);
     } else if (filter.deadlineFilter === 'PROXIMOS_7D') {
       result = result.filter((p) => {
         if (p.status === ProcessStatus.FINALIZADO || p.status === ProcessStatus.CANCELADO) {

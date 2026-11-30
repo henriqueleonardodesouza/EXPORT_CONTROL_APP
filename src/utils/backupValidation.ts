@@ -63,17 +63,18 @@ export interface ValidatedBackupPayload {
 }
 
 function sanitizeProcessFromBackup(
-  raw: any,
+  rawInput: unknown,
   index: number,
   nowIso: string,
   todayIso: string
 ): { process?: ExportProcess; error?: InvalidBackupItem } {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
     return {
       error: { index, reason: 'Registro não é um objeto de processo válido.' },
     };
   }
 
+  const raw = rawInput as Record<string, unknown>;
   const id = typeof raw.id === 'string' ? raw.id.trim() : '';
   const cliente = typeof raw.cliente === 'string' ? raw.cliente.trim() : '';
 
@@ -117,14 +118,20 @@ function sanitizeProcessFromBackup(
   const status: ProcessStatus = VALID_STATUSES.has(String(raw.status))
     ? (raw.status as ProcessStatus)
     : ProcessStatus.ABERTO;
-  const modal: TransportModal = VALID_MODALS.has(raw.modal) ? raw.modal : 'MARITIMO';
-  const incoterm: Incoterm = VALID_INCOTERMS.has(raw.incoterm) ? raw.incoterm : 'FOB';
-  const moeda: Currency = VALID_CURRENCIES.has(raw.moeda) ? raw.moeda : 'USD';
+  const modal: TransportModal = VALID_MODALS.has(raw.modal as TransportModal)
+    ? (raw.modal as TransportModal)
+    : 'MARITIMO';
+  const incoterm: Incoterm = VALID_INCOTERMS.has(raw.incoterm as Incoterm)
+    ? (raw.incoterm as Incoterm)
+    : 'FOB';
+  const moeda: Currency = VALID_CURRENCIES.has(raw.moeda as Currency)
+    ? (raw.moeda as Currency)
+    : 'USD';
 
-  const fin = resolveProcessFinancials(raw);
+  const fin = resolveProcessFinancials(raw as Partial<ExportProcess>);
 
   const normalized: ExportProcess = {
-    ...raw,
+    ...(raw as Partial<ExportProcess>),
     id,
     uuid: typeof raw.uuid === 'string' && raw.uuid.trim() ? raw.uuid.trim() : `uuid-${id}`,
     cliente,
@@ -167,6 +174,8 @@ function sanitizeProcessFromBackup(
     anexos: Array.isArray(raw.anexos) ? raw.anexos : [],
     checklist: Array.isArray(raw.checklist) ? raw.checklist : [],
     arquivos: Array.isArray(raw.arquivos) ? raw.arquivos : [],
+    containers: Array.isArray(raw.containers) ? raw.containers : [],
+    itensPedido: Array.isArray(raw.itensPedido) ? raw.itensPedido : [],
     createdAt: typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt : nowIso,
     updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : nowIso,
   };
@@ -178,14 +187,14 @@ export function validateAndParseBackupJson(
   jsonStr: string,
   existingProcesses: ExportProcess[]
 ): ValidatedBackupPayload {
-  let parsed: any;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(jsonStr);
   } catch {
     throw new Error('Arquivo JSON malformado. Não foi possível interpretar o conteúdo.');
   }
 
-  let rawProcesses: any[] | null = null;
+  let rawProcesses: unknown[] | null = null;
   let version = 1;
   let exportedAt: string | undefined;
   let importers: ImporterRecord[] | undefined;
@@ -194,21 +203,34 @@ export function validateAndParseBackupJson(
 
   if (Array.isArray(parsed)) {
     rawProcesses = parsed;
-  } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.processes)) {
-    rawProcesses = parsed.processes;
-    version = typeof parsed.version === 'number' ? parsed.version : 2;
-    exportedAt = typeof parsed.exportedAt === 'string' ? parsed.exportedAt : undefined;
-    if (Array.isArray(parsed.importers)) {
-      importers = parsed.importers.filter(
-        (imp: any) => imp && typeof imp === 'object' && typeof imp.cliente === 'string' && imp.cliente.trim()
+  } else if (
+    parsed &&
+    typeof parsed === 'object' &&
+    Array.isArray((parsed as { processes?: unknown }).processes)
+  ) {
+    const obj = parsed as Record<string, unknown>;
+    rawProcesses = obj.processes as unknown[];
+    version = typeof obj.version === 'number' ? obj.version : 2;
+    exportedAt = typeof obj.exportedAt === 'string' ? obj.exportedAt : undefined;
+    if (Array.isArray(obj.importers)) {
+      importers = obj.importers.filter(
+        (imp): imp is ImporterRecord =>
+          Boolean(imp) &&
+          typeof imp === 'object' &&
+          typeof (imp as { cliente?: unknown }).cliente === 'string' &&
+          Boolean((imp as { cliente: string }).cliente.trim())
       );
     }
-    if (parsed.masterData && typeof parsed.masterData === 'object' && !Array.isArray(parsed.masterData)) {
-      masterData = parsed.masterData as MasterDataStore;
+    if (obj.masterData && typeof obj.masterData === 'object' && !Array.isArray(obj.masterData)) {
+      masterData = obj.masterData as MasterDataStore;
     }
-    if (Array.isArray(parsed.checklistTemplates)) {
-      checklistTemplates = parsed.checklistTemplates.filter(
-        (tpl: any) => tpl && typeof tpl === 'object' && typeof tpl.id === 'string' && typeof tpl.name === 'string'
+    if (Array.isArray(obj.checklistTemplates)) {
+      checklistTemplates = obj.checklistTemplates.filter(
+        (tpl): tpl is ChecklistTemplate =>
+          Boolean(tpl) &&
+          typeof tpl === 'object' &&
+          typeof (tpl as { id?: unknown }).id === 'string' &&
+          typeof (tpl as { name?: unknown }).name === 'string'
       );
     }
   } else {

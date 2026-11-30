@@ -3,12 +3,11 @@ import { Calculator, Info, RotateCcw, Landmark, RefreshCw } from 'lucide-react';
 import { OutlinedButton } from '../common/Buttons';
 import { FormattedNumberInput } from '../common/FormattedNumberInput';
 import { OPERATIONAL_TIMEZONE } from '../../utils/dateUtils';
-
-function parseBrDateToIso(brDate: string): string {
-  const parts = brDate.split('/');
-  if (parts.length !== 3) return '';
-  return `${parts[2]}-${parts[1]}-${parts[0]}`;
-}
+import {
+  BcbSgsRateEntry,
+  convertUsdToBrl,
+  selectPreviousBusinessDayPtax,
+} from '../../domain/usecases/ptaxUseCases';
 
 export const CalculatorScreen: React.FC = () => {
   const [fobVal, setFobVal] = useState<number>(100000);
@@ -30,37 +29,19 @@ export const CalculatorScreen: React.FC = () => {
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        const todayBrStr = new Intl.DateTimeFormat('pt-BR', {
-          timeZone: 'America/Sao_Paulo',
-          day: '2-digit',
-          month: '2-digit',
-          year: 'numeric',
-        }).format(new Date());
-
-        const sorted = [...data].sort((a, b) =>
-          parseBrDateToIso(a.data).localeCompare(parseBrDateToIso(b.data))
-        );
-        const beforeToday = sorted.filter((item) => item.data !== todayBrStr);
-        const targetEntry =
-          beforeToday.length > 0
-            ? beforeToday[beforeToday.length - 1]
-            : sorted[sorted.length - 1];
-
-        const parsedRate = parseFloat(String(targetEntry.valor).replace(',', '.'));
-        if (!isNaN(parsedRate)) {
-          setBcbData({
-            rate: parsedRate,
-            date: targetEntry.data,
-            updatedAt: new Date().toLocaleTimeString('pt-BR', {
-              timeZone: OPERATIONAL_TIMEZONE,
-              hour: '2-digit',
-              minute: '2-digit',
-              second: '2-digit',
-            }),
-          });
-        }
+      const data = (await res.json()) as BcbSgsRateEntry[];
+      const quote = selectPreviousBusinessDayPtax(data);
+      if (quote) {
+        setBcbData({
+          rate: quote.rate,
+          date: quote.date,
+          updatedAt: new Date().toLocaleTimeString('pt-BR', {
+            timeZone: OPERATIONAL_TIMEZONE,
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          }),
+        });
       }
     } catch (err) {
       console.warn('Erro ao obter cotação BCB:', err);
@@ -81,7 +62,7 @@ export const CalculatorScreen: React.FC = () => {
   };
 
   const totalUsd = fobVal;
-  const totalBrl = totalUsd * exchangeRateUsdToBrl;
+  const totalBrl = convertUsdToBrl(totalUsd, exchangeRateUsdToBrl);
 
   return (
     <div className="space-y-6 animate-fadeIn pb-16">

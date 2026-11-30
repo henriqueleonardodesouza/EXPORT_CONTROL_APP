@@ -19,6 +19,7 @@ import {
   userRepository,
 } from '../../data/repository/UserRepository';
 import { serverSyncService } from '../../data/sync/ServerSyncService';
+import { getErrorMessage } from '../../utils/errorUtils';
 
 interface LoginScreenProps {
   onLoginSuccess: (user: User) => Promise<void> | void;
@@ -120,9 +121,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         setSavedUsers(userRepository.saveLoginUser(user));
       }
       await onLoginSuccess(user);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setErrorMsg(
-        err?.message || 'Não foi possível configurar a senha inicial.'
+        getErrorMessage(err, 'Não foi possível configurar a senha inicial.')
       );
       setIsSubmitting(false);
     }
@@ -152,8 +153,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       }
 
       await onLoginSuccess(user);
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Não foi possível autenticar no servidor.');
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err, 'Não foi possível autenticar no servidor.'));
       setIsSubmitting(false);
     }
   };

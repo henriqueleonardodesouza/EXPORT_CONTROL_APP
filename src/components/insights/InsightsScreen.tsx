@@ -196,7 +196,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                 <XAxis type="number" tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} tick={{ fontSize: 11 }} />
                 <YAxis dataKey="cliente" type="category" width={110} tick={{ fontSize: 11, fill: '#1E293B' }} />
                 <Tooltip
-                  formatter={(val: any) => [formatMoney(Number(val)), 'Total FOB']}
+                  formatter={(val) => [formatMoney(Number(val ?? 0)), 'Total FOB']}
                   contentStyle={{ borderRadius: '12px', border: '1px solid #E2E8F0' }}
                 />
                 <Bar dataKey="totalFOB" fill="#4F46E5" radius={[0, 8, 8, 0]} />
@@ -222,7 +222,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
                 <XAxis dataKey="pais" tick={{ fontSize: 11, fill: '#1E293B' }} />
                 <YAxis tickFormatter={(v) => `$${(v / 1000).toFixed(0)}k`} tick={{ fontSize: 11 }} />
                 <Tooltip
-                  formatter={(val: any) => [formatMoney(Number(val)), 'Total FOB']}
+                  formatter={(val) => [formatMoney(Number(val ?? 0)), 'Total FOB']}
                   contentStyle={{ borderRadius: '12px', border: '1px solid #E2E8F0' }}
                 />
                 <Bar dataKey="totalFOB" fill="#2563EB" radius={[8, 8, 0, 0]} />
@@ -249,7 +249,7 @@ export const InsightsScreen: React.FC<InsightsScreenProps> = ({
               <XAxis dataKey="modal" tick={{ fontSize: 12, fontWeight: 'bold', fill: '#0F172A' }} />
               <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
               <Tooltip
-                formatter={(val: any) => [`${val} processo(s)`, 'Quantidade']}
+                formatter={(val) => [`${val ?? 0} processo(s)`, 'Quantidade']}
                 contentStyle={{ borderRadius: '12px', border: '1px solid #E2E8F0' }}
               />
               <Bar dataKey="count" fill="#8B5CF6" radius={[8, 8, 0, 0]}>

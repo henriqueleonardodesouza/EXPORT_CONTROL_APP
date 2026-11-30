@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Settings,
   Download,
@@ -11,10 +11,16 @@ import {
   CheckCircle2,
   AlertTriangle,
   Lock,
+  Trash2,
+  History,
+  RefreshCw,
+  ArchiveRestore,
+  DatabaseBackup,
 } from 'lucide-react';
 import { Currency, ExportProcess } from '../../types/exportProcess';
 import { User, isComexAdmin } from '../../data/repository/UserRepository';
 import { serverSyncService } from '../../data/sync/ServerSyncService';
+import { getErrorMessage } from '../../utils/errorUtils';
 import {
   validateAndParseBackupJson,
   ValidatedBackupPayload,
@@ -35,6 +41,7 @@ interface SettingsScreenProps {
     mode: 'merge' | 'replace'
   ) => Promise<void>;
   activeUser?: User;
+  onNotify?: (type: 'success' | 'error' | 'info', text: string) => void;
 }
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
@@ -45,6 +52,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onExportJSON,
   onImportBackup,
   activeUser,
+  onNotify,
 }) => {
   const [importText, setImportText] = useState('');
   const [importStatus, setImportStatus] = useState<{
@@ -63,13 +71,66 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [isDemoResetModalOpen, setIsDemoResetModalOpen] = useState(false);
   const [isResettingDemo, setIsResettingDemo] = useState(false);
 
+  // Admin security center: Backups, Trash & Audit Logs
+  const isAdmin = isComexAdmin(activeUser);
+  const [adminTab, setAdminTab] = useState<'backups' | 'trash' | 'audit'>('backups');
+  const [serverBackups, setServerBackups] = useState<
+    Array<{ name: string; sizeBytes: number; createdAt: string; kind: 'diario' | 'manual' }>
+  >([]);
+  const [retentionDays, setRetentionDays] = useState(30);
+  const [lastAutoBackupAt, setLastAutoBackupAt] = useState<string | null>(null);
+  const [isCreatingBackup, setIsCreatingBackup] = useState(false);
+  const [archivedProcesses, setArchivedProcesses] = useState<
+    Array<ExportProcess & { deletedAt?: string; deletedBy?: string }>
+  >([]);
+  const [auditLogs, setAuditLogs] = useState<
+    Array<{
+      id: number;
+      timestamp: string;
+      actorId?: string;
+      actorName: string;
+      action: string;
+      entityType: string;
+      entityId?: string;
+      summary: string;
+      details?: Array<{ field: string; label: string; before: string; after: string }>;
+    }>
+  >([]);
+  const [isLoadingAdminData, setIsLoadingAdminData] = useState(false);
+  const [purgeConfirmId, setPurgeConfirmId] = useState<string | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const loadAdminData = useCallback(async () => {
+    if (!isAdmin) return;
+    setIsLoadingAdminData(true);
+    try {
+      const [bkpRes, trashRes, auditRes] = await Promise.all([
+        serverSyncService.listServerBackups(),
+        serverSyncService.listArchivedProcesses(),
+        serverSyncService.listAuditLogs(150),
+      ]);
+      setServerBackups(bkpRes.backups);
+      setRetentionDays(bkpRes.retentionDays);
+      setLastAutoBackupAt(bkpRes.lastAutoBackupAt);
+      setArchivedProcesses(trashRes);
+      setAuditLogs(auditRes);
+    } catch {
+      // Ignore transient errors while offline
+    } finally {
+      setIsLoadingAdminData(false);
+    }
+  }, [isAdmin]);
 
   useEffect(() => {
     return serverSyncService.subscribeSyncState((s) => {
       setDemoMode(s.demoMode);
     });
   }, []);
+
+  useEffect(() => {
+    void loadAdminData();
+  }, [loadAdminData, processes.length]);
 
   const prepareBackupConfirmation = (rawJson: string) => {
     setImportStatus(null);
@@ -78,10 +139,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       setPendingBackup(validated);
       setRestoreMode('merge');
       setReplaceConfirmInput('');
-    } catch (err: any) {
+    } catch (err: unknown) {
       setImportStatus({
         type: 'error',
-        message: `Erro na validação do backup: ${err?.message || 'Formato inválido.'}`,
+        message: `Erro na validação do backup: ${getErrorMessage(err, 'Formato inválido.')}`,
       });
     }
   };
@@ -123,10 +184,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       setPendingBackup(null);
       setImportText('');
       setReplaceConfirmInput('');
-    } catch (err: any) {
+    } catch (err: unknown) {
       setImportStatus({
         type: 'error',
-        message: `Falha ao restaurar backup: ${err?.message || 'Erro no servidor.'}`,
+        message: `Falha ao restaurar backup: ${getErrorMessage(err, 'Erro no servidor.')}`,
       });
     } finally {
       setIsApplyingBackup(false);
@@ -341,6 +402,289 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </div>
         </form>
       </div>
+
+      {/* Admin Security Center: Daily SQLite Backups, Process Trash & Audit Trail */}
+      {isAdmin && (
+        <div className="bg-zinc-950 p-6 rounded-2xl border border-zinc-800 shadow-md space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-zinc-800 pb-3">
+            <div>
+              <h3 className="text-base font-black text-white flex items-center gap-2">
+                <DatabaseBackup className="w-5 h-5 text-yellow-400" />
+                <span>Segurança, Backups Diários, Lixeira &amp; Auditoria</span>
+              </h3>
+              <p className="text-[11px] text-zinc-400 mt-0.5">
+                Área exclusiva do Administrador Comex — retenção automática de {retentionDays} cópias SQLite, restauração de processos arquivados e trilha completa de alterações.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void loadAdminData()}
+                disabled={isLoadingAdminData}
+                className="px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingAdminData ? 'animate-spin' : ''}`} />
+                <span>Atualizar</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {[
+              {
+                id: 'backups' as const,
+                label: `Backups SQLite (${serverBackups.length})`,
+                icon: HardDrive,
+              },
+              {
+                id: 'trash' as const,
+                label: `Lixeira (${archivedProcesses.length})`,
+                icon: Trash2,
+              },
+              {
+                id: 'audit' as const,
+                label: `Trilha de Auditoria (${auditLogs.length})`,
+                icon: History,
+              },
+            ].map((t) => {
+              const Icon = t.icon;
+              const active = adminTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setAdminTab(t.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-black inline-flex items-center gap-2 transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-yellow-400 text-black'
+                      : 'bg-zinc-900 text-zinc-300 border border-zinc-800 hover:bg-zinc-800'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {adminTab === 'backups' && (
+            <div className="space-y-3 text-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-zinc-900 border border-zinc-800">
+                <div className="space-y-0.5">
+                  <p className="font-bold text-white">
+                    Backup Automático Diário do Banco SQLite
+                  </p>
+                  <p className="text-[11px] text-zinc-400">
+                    {lastAutoBackupAt
+                      ? `Último snapshot automático: ${formatOperationalDateTimeBR(lastAutoBackupAt)} · Retenção: ${retentionDays} arquivos`
+                      : `Snapshots salvos automaticamente em data/backups/ (retenção: ${retentionDays} arquivos)`}
+                  </p>
+                </div>
+                <PrimaryButton
+                  size="sm"
+                  icon={<DatabaseBackup className="w-4 h-4" />}
+                  disabled={isCreatingBackup}
+                  onClick={async () => {
+                    setIsCreatingBackup(true);
+                    try {
+                      const res = await serverSyncService.createServerBackupNow();
+                      setServerBackups(res.backups);
+                      onNotify?.('success', `Backup ${res.backup.name} criado com sucesso!`);
+                      void loadAdminData();
+                    } catch (err: unknown) {
+                      onNotify?.('error', getErrorMessage(err, 'Erro ao gerar backup SQLite.'));
+                    } finally {
+                      setIsCreatingBackup(false);
+                    }
+                  }}
+                >
+                  {isCreatingBackup ? 'Gerando...' : 'Gerar Cópia Agora'}
+                </PrimaryButton>
+              </div>
+
+              {serverBackups.length === 0 ? (
+                <p className="text-zinc-400 p-4 text-center bg-zinc-900/50 rounded-xl border border-zinc-800">
+                  Nenhum arquivo de backup encontrado ainda.
+                </p>
+              ) : (
+                <div className="divide-y divide-zinc-800 rounded-xl border border-zinc-800 overflow-hidden max-h-72 overflow-y-auto">
+                  {serverBackups.map((b) => (
+                    <div
+                      key={b.name}
+                      className="px-4 py-3 bg-zinc-900/40 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold text-white truncate">{b.name}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${
+                              b.kind === 'diario'
+                                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                : 'bg-yellow-400/15 text-yellow-300 border border-yellow-400/30'
+                            }`}
+                          >
+                            {b.kind === 'diario' ? 'Diário' : 'Manual'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-zinc-400 mt-0.5 tabular-nums">
+                          {formatOperationalDateTimeBR(b.createdAt)} · {(b.sizeBytes / 1024).toFixed(1)} KB
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void serverSyncService.downloadServerBackup(b.name)}
+                        className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-yellow-400 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Baixar .db</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {adminTab === 'trash' && (
+            <div className="space-y-3 text-xs">
+              {archivedProcesses.length === 0 ? (
+                <div className="p-6 text-center bg-zinc-900/50 rounded-xl border border-zinc-800 text-zinc-400">
+                  A lixeira está vazia. Processos arquivados aparecem aqui com todos os documentos preservados.
+                </div>
+              ) : (
+                <div className="divide-y divide-zinc-800 rounded-xl border border-zinc-800 overflow-hidden max-h-80 overflow-y-auto">
+                  {archivedProcesses.map((proc) => (
+                    <div
+                      key={proc.id}
+                      className="p-4 bg-zinc-900/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-black text-yellow-400">{proc.id}</span>
+                          <span className="font-bold text-white">{proc.cliente}</span>
+                          <span className="text-[11px] text-zinc-400">
+                            · {proc.arquivos?.length || 0} arquivo(s) preservado(s)
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-zinc-400">
+                          Arquivado em{' '}
+                          {proc.deletedAt ? formatOperationalDateTimeBR(proc.deletedAt) : '—'}{' '}
+                          {proc.deletedBy ? `por ${proc.deletedBy}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const res = await serverSyncService.restoreArchivedProcess(proc.id);
+                              setArchivedProcesses(res.trash);
+                              await serverSyncService.refreshWorkspace();
+                              onNotify?.('success', `Processo ${proc.id} restaurado para a base ativa.`);
+                              void loadAdminData();
+                            } catch (err: unknown) {
+                              onNotify?.('error', getErrorMessage(err, 'Erro ao restaurar processo.'));
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <ArchiveRestore className="w-3.5 h-3.5" />
+                          <span>Restaurar</span>
+                        </button>
+                        {purgeConfirmId === proc.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const res =
+                                    await serverSyncService.permanentlyDeleteArchivedProcess(proc.id);
+                                  setArchivedProcesses(res.trash);
+                                  setPurgeConfirmId(null);
+                                  onNotify?.(
+                                    'info',
+                                    `Processo ${proc.id} removido definitivamente.`
+                                  );
+                                  void loadAdminData();
+                                } catch (err: unknown) {
+                                  onNotify?.(
+                                    'error',
+                                    getErrorMessage(err, 'Erro ao excluir definitivamente.')
+                                  );
+                                }
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-xs cursor-pointer"
+                            >
+                              Confirmar Exclusão
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPurgeConfirmId(null)}
+                              className="px-2 py-1.5 rounded-lg bg-zinc-800 text-zinc-300 text-xs cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setPurgeConfirmId(proc.id)}
+                            className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-rose-950 border border-zinc-700 hover:border-rose-500/50 text-rose-400 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Excluir Definitivo</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {adminTab === 'audit' && (
+            <div className="space-y-2 text-xs max-h-96 overflow-y-auto divide-y divide-zinc-800 rounded-xl border border-zinc-800">
+              {auditLogs.length === 0 ? (
+                <p className="p-6 text-center text-zinc-400">Nenhum evento de auditoria registrado.</p>
+              ) : (
+                auditLogs.map((log) => (
+                  <div key={log.id} className="p-3.5 bg-zinc-900/40 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-yellow-400 font-mono font-bold text-[10px]">
+                          {log.action}
+                        </span>
+                        {log.entityId && (
+                          <span className="font-mono font-bold text-white">{log.entityId}</span>
+                        )}
+                        <span className="text-zinc-300 font-semibold">{log.actorName}</span>
+                      </div>
+                      <span className="text-[11px] text-zinc-400 font-mono tabular-nums">
+                        {formatOperationalDateTimeBR(log.timestamp)}
+                      </span>
+                    </div>
+                    <p className="text-zinc-200">{log.summary}</p>
+                    {Array.isArray(log.details) && log.details.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {log.details.map((d, idx) => (
+                          <span
+                            key={idx}
+                            className="px-2 py-0.5 rounded bg-black/60 border border-zinc-800 text-[10px] text-zinc-300"
+                          >
+                            <strong className="text-zinc-400">{d.label}:</strong> {d.before} &rarr;{' '}
+                            <span className="text-yellow-300">{d.after}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* User Profile Info */}
       <div className="bg-zinc-950 p-6 rounded-2xl border border-zinc-800 shadow-md space-y-4">

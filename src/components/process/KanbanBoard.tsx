@@ -2,6 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   Currency,
   ExportProcess,
+  FxRatesSnapshot,
+  PIPELINE_STAGE_ORDER,
   ProcessFilter,
   ProcessStatus,
   STATUS_CONFIGS,
@@ -16,6 +18,8 @@ import {
   InactivityThresholds,
   sanitizeInactivityThresholds,
 } from '../../domain/usecases/exportUseCases';
+import { convertCurrency, DEFAULT_FX_RATES } from '../../domain/usecases/ptaxUseCases';
+import { validateStageTransition } from '../../domain/usecases/operationalRulesUseCases';
 import { formatIsoToBR } from '../common/DatePickerInput';
 import {
   Square,
@@ -44,6 +48,7 @@ interface KanbanBoardProps {
   processes: ExportProcess[];
   totalProcessesCount: number;
   currency: Currency;
+  fxRates?: FxRatesSnapshot;
   filter: ProcessFilter;
   onFilterChange: React.Dispatch<React.SetStateAction<ProcessFilter>>;
   onResetFilters: () => void;
@@ -58,26 +63,15 @@ interface KanbanBoardProps {
   onNewProcess: () => void;
 }
 
-const KANBAN_STAGE_ORDER: ProcessStatus[] = [
-  ProcessStatus.ABERTO,
-  ProcessStatus.EM_ANALISE,
-  ProcessStatus.DOCUMENTACAO,
-  ProcessStatus.PRODUCAO,
-  ProcessStatus.EMBARQUE,
-  ProcessStatus.TRANSITO,
-  ProcessStatus.DESEMBARACO,
-  ProcessStatus.FINALIZADO,
-  ProcessStatus.CANCELADO,
-];
-
 const ACTIVE_PIPELINE_STAGES: ProcessStatus[] = [
   ProcessStatus.ABERTO,
-  ProcessStatus.EM_ANALISE,
-  ProcessStatus.DOCUMENTACAO,
   ProcessStatus.PRODUCAO,
+  ProcessStatus.DOCUMENTACAO,
+  ProcessStatus.DESEMBARACO_EXPORTACAO,
   ProcessStatus.EMBARQUE,
   ProcessStatus.TRANSITO,
-  ProcessStatus.DESEMBARACO,
+  ProcessStatus.ENTREGUE,
+  ProcessStatus.AGUARDANDO_RECEBIMENTO,
 ];
 
 const MODAL_LABELS: Record<TransportModal, string> = {
@@ -119,6 +113,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   processes,
   totalProcessesCount,
   currency,
+  fxRates = DEFAULT_FX_RATES,
   filter,
   onFilterChange,
   onResetFilters,
@@ -217,9 +212,21 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     });
   }, [processes, inactivityFilter, inactivityThresholds, nowMs]);
 
+  const kanbanStageOrder = useMemo(() => {
+    const order = [...PIPELINE_STAGE_ORDER];
+    [ProcessStatus.EM_ANALISE, ProcessStatus.DESEMBARACO].forEach((legacy) => {
+      if (processes.some((p) => p.status === legacy) && !order.includes(legacy)) {
+        const insertBefore = legacy === ProcessStatus.EM_ANALISE ? ProcessStatus.PRODUCAO : ProcessStatus.ENTREGUE;
+        const idx = order.indexOf(insertBefore);
+        order.splice(idx >= 0 ? idx : 1, 0, legacy);
+      }
+    });
+    return order;
+  }, [processes]);
+
   const visibleStages = showClosedStages
-    ? KANBAN_STAGE_ORDER
-    : KANBAN_STAGE_ORDER.filter(
+    ? kanbanStageOrder
+    : kanbanStageOrder.filter(
         (st) => st !== ProcessStatus.FINALIZADO && st !== ProcessStatus.CANCELADO
       );
 
@@ -536,7 +543,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
       <div className="bg-zinc-950 p-3.5 rounded-2xl border border-zinc-800 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-            {KANBAN_STAGE_ORDER.map((stage) => {
+            {kanbanStageOrder.map((stage) => {
               const cfg = STATUS_CONFIGS[stage];
               const count = boardProcesses.filter((p) => p.status === stage).length;
               return (
@@ -698,7 +705,10 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               (p) =>
                 getProcessInactivityInfo(p, inactivityThresholds, nowMs).level === 'PARADO'
             ).length;
-            const stageFob = columnProcesses.reduce((sum, p) => sum + (p.valorFOB || 0), 0);
+            const stageFob = columnProcesses.reduce(
+              (sum, p) => sum + convertCurrency(p.valorFOB || 0, p.moeda || 'USD', currency, fxRates),
+              0
+            );
             const isDropTarget = dragOverStage === stage;
 
             return (
@@ -944,11 +954,18 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                           <div className="grid grid-cols-2 gap-x-2 gap-y-2 pt-2 border-t border-zinc-800/80 text-[11px]">
                             <div>
                               <span className="block text-[10px] text-zinc-500 font-semibold">
-                                Valor FOB
+                                Valor FOB ({currency})
                               </span>
                               <span className="font-mono font-black text-yellow-400 tabular-nums">
-                                {formatMoney(proc.valorFOB)}
+                                {formatMoney(
+                                  convertCurrency(proc.valorFOB || 0, proc.moeda || 'USD', currency, fxRates)
+                                )}
                               </span>
+                              {proc.moeda && proc.moeda !== currency && (
+                                <span className="block text-[10px] font-mono text-zinc-500">
+                                  ({proc.moeda} {(proc.valorFOB || 0).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })})
+                                </span>
+                              )}
                             </div>
 
                             <div className="text-right">
@@ -1171,7 +1188,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                               title="Mover etapa manualmente"
                               className="bg-zinc-950 border border-zinc-800 rounded-md px-2 py-1 text-[10px] font-bold text-zinc-200 focus:outline-none focus:ring-1 focus:ring-yellow-400 cursor-pointer max-w-[130px]"
                             >
-                              {KANBAN_STAGE_ORDER.map((st) => (
+                              {kanbanStageOrder.map((st) => (
                                 <option key={st} value={st}>
                                   {STATUS_CONFIGS[st].label}
                                 </option>
@@ -1254,6 +1271,24 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   </span>
                 </div>
               </div>
+
+              {(() => {
+                const gate = validateStageTransition(pendingMove.process, pendingMove.targetStage);
+                if (gate.warnings.length === 0) return null;
+                return (
+                  <div className="p-3 rounded-xl bg-amber-950/50 border border-amber-500/50 text-amber-200 text-xs space-y-1">
+                    <p className="font-black text-amber-300 flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>Alertas de etapa ({STATUS_CONFIGS[pendingMove.targetStage].label}):</span>
+                    </p>
+                    <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-amber-100/90">
+                      {gate.warnings.map((w, idx) => (
+                        <li key={idx}>{w}</li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="block text-xs font-bold text-zinc-300 mb-1.5">

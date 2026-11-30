@@ -27,6 +27,11 @@ import {
 } from '../../utils/exportDossierZip';
 import { Modal } from '../common/Modal';
 import { getOperationalTodayIso, formatOperationalDateTimeBR } from '../../utils/dateUtils';
+import { getErrorMessage } from '../../utils/errorUtils';
+import {
+  AiDocumentComparisonResult,
+  serverSyncService,
+} from '../../data/sync/ServerSyncService';
 import {
   FolderOpen,
   Upload,
@@ -44,6 +49,10 @@ import {
   RefreshCw,
   FolderArchive,
   Calendar,
+  Sparkles,
+  Loader2,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 
 interface ProcessFilesPanelProps {
@@ -108,6 +117,9 @@ export const ProcessFilesPanel: React.FC<ProcessFilesPanelProps> = ({
 
   const [isDragging, setIsDragging] = useState(false);
   const [isZipping, setIsZipping] = useState(false);
+  const [isComparingAi, setIsComparingAi] = useState(false);
+  const [aiComparison, setAiComparison] = useState<AiDocumentComparisonResult | null>(null);
+  const [isAiPanelExpanded, setIsAiPanelExpanded] = useState(true);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -249,8 +261,8 @@ export const ProcessFilesPanel: React.FC<ProcessFilesPanelProps> = ({
 
         onAddFile(process.id, record);
         addedCount++;
-      } catch (err: any) {
-        setErrorMsg(err?.message || `Erro ao processar "${file.name}".`);
+      } catch (err: unknown) {
+        setErrorMsg(getErrorMessage(err, `Erro ao processar "${file.name}".`));
       }
     }
 
@@ -307,8 +319,8 @@ export const ProcessFilesPanel: React.FC<ProcessFilesPanelProps> = ({
 
       onReplaceFileVersion(process.id, targetId, nextRecord);
       setFeedback(`Nova versão de "${file.name}" registrada. Versão anterior marcada como substituída.`);
-    } catch (err: any) {
-      setErrorMsg(err?.message || `Erro ao substituir versão.`);
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err, `Erro ao substituir versão.`));
     }
   };
 
@@ -335,10 +347,30 @@ export const ProcessFilesPanel: React.FC<ProcessFilesPanelProps> = ({
       setFeedback(
         `Dossiê "${summary.fileName}" gerado (${summary.totalFiles} documento(s) organizados em pastas por categoria).`
       );
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Erro ao gerar o Dossiê da Exportação (ZIP).');
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err, 'Erro ao gerar o Dossiê da Exportação (ZIP).'));
     } finally {
       setIsZipping(false);
+    }
+  };
+
+  const handleCompareDocumentsWithAi = async () => {
+    setIsComparingAi(true);
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      const result = await serverSyncService.compareDocumentsWithAi(process.id);
+      setAiComparison(result);
+      setIsAiPanelExpanded(true);
+    } catch (err: unknown) {
+      setErrorMsg(
+        getErrorMessage(
+          err,
+          'Não foi possível conferir divergências com IA. Verifique a chave GEMINI_API_KEY e se há documentos com binário anexado.'
+        )
+      );
+    } finally {
+      setIsComparingAi(false);
     }
   };
 
@@ -371,16 +403,120 @@ export const ProcessFilesPanel: React.FC<ProcessFilesPanelProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={isZipping}
-          onClick={() => void handleDownloadDossierZip()}
-          className="px-4 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 disabled:opacity-60 text-black font-black text-xs inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap self-start sm:self-auto"
-        >
-          <FolderArchive className="w-4 h-4" />
-          <span>{isZipping ? 'Gerando ZIP...' : 'Dossiê da Exportação (ZIP)'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            disabled={isComparingAi || activeTotalCount === 0}
+            onClick={() => void handleCompareDocumentsWithAi()}
+            className="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 border border-indigo-500/50 text-indigo-300 font-black text-xs inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
+          >
+            {isComparingAi ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Sparkles className="w-4 h-4 text-yellow-400" />
+            )}
+            <span>
+              {isComparingAi ? 'Analisando Documentos...' : 'Conferir Divergências com IA (Gemini)'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isZipping}
+            onClick={() => void handleDownloadDossierZip()}
+            className="px-4 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-300 disabled:opacity-60 text-black font-black text-xs inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
+          >
+            <FolderArchive className="w-4 h-4" />
+            <span>{isZipping ? 'Gerando ZIP...' : 'Dossiê da Exportação (ZIP)'}</span>
+          </button>
+        </div>
       </div>
+
+      {/* Collapsible Gemini AI Divergence Comparison Panel */}
+      {aiComparison && (
+        <div
+          className={`rounded-xl border overflow-hidden ${
+            aiComparison.statusGeral === 'CONFORME'
+              ? 'border-emerald-700/60 bg-emerald-950/30'
+              : 'border-amber-500/60 bg-amber-950/25'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => setIsAiPanelExpanded((prev) => !prev)}
+            className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-white/5 transition-colors"
+          >
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Sparkles className="w-4 h-4 text-yellow-400 shrink-0" />
+              <span className="font-black text-white">Auditoria Documental por IA (Gemini)</span>
+              <span
+                className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${
+                  aiComparison.statusGeral === 'CONFORME'
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                }`}
+              >
+                {aiComparison.statusGeral === 'CONFORME'
+                  ? 'Conforme'
+                  : `${aiComparison.divergencias.length} Divergência(s)`}
+              </span>
+              <span className="text-[11px] text-zinc-400 tabular-nums">
+                · {aiComparison.arquivosAnalisados} arquivo(s) analisado(s)
+              </span>
+            </div>
+            {isAiPanelExpanded ? (
+              <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+            )}
+          </button>
+
+          {isAiPanelExpanded && (
+            <div className="px-4 pb-4 space-y-3 border-t border-white/10 pt-3 text-xs">
+              <p className="text-zinc-200 leading-relaxed">{aiComparison.resumo}</p>
+
+              {aiComparison.divergencias.length > 0 && (
+                <div className="overflow-x-auto rounded-lg border border-zinc-800">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="bg-zinc-900 text-zinc-400 uppercase text-[10px]">
+                      <tr>
+                        <th className="px-3 py-2">Severidade</th>
+                        <th className="px-3 py-2">Campo</th>
+                        <th className="px-3 py-2">Documento A</th>
+                        <th className="px-3 py-2">Documento B</th>
+                        <th className="px-3 py-2">Recomendação</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800 bg-zinc-950/70">
+                      {aiComparison.divergencias.map((div, idx) => (
+                        <tr key={idx}>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            <span
+                              className={`px-2 py-0.5 rounded font-black text-[10px] ${
+                                div.severidade === 'ALTA'
+                                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                                  : div.severidade === 'MEDIA'
+                                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                  : 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+                              }`}
+                            >
+                              {div.severidade}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 font-bold text-white">{div.campo}</td>
+                          <td className="px-3 py-2 text-zinc-300">{div.documentoA}</td>
+                          <td className="px-3 py-2 text-zinc-300">{div.documentoB}</td>
+                          <td className="px-3 py-2 text-zinc-300">{div.recomendacao}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 8 Category Folders Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">

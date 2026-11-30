@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ChevronDown, Database } from 'lucide-react';
 
-export interface MasterSelectOption<T = any> {
+export interface MasterSelectOption<T = unknown> {
   id: string;
   label: string;
   subtitle?: string;
@@ -9,7 +9,7 @@ export interface MasterSelectOption<T = any> {
   payload: T;
 }
 
-interface MasterSelectInputProps<T = any> {
+interface MasterSelectInputProps<T = unknown> {
   label: string;
   required?: boolean;
   value: string;
@@ -22,7 +22,7 @@ interface MasterSelectInputProps<T = any> {
   accentLabel?: boolean;
 }
 
-export function MasterSelectInput<T = any>({
+export function MasterSelectInput<T = unknown>({
   label,
   required = false,
   value,

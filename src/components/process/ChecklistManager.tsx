@@ -4,6 +4,7 @@ import {
   ChecklistTemplate,
   ExportProcess,
   STATUS_CONFIGS,
+  TransportModal,
 } from '../../types/exportProcess';
 import { checklistTemplateRepository } from '../../data/repository/ChecklistTemplateRepository';
 import { userRepository, User } from '../../data/repository/UserRepository';
@@ -23,6 +24,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Sliders,
+  CalendarClock,
 } from 'lucide-react';
 
 interface ProcessChecklistPanelProps {
@@ -36,6 +38,7 @@ interface ProcessChecklistPanelProps {
   onUpdateItem: (processId: string, itemId: string, patch: Partial<ChecklistItem>) => void;
   onDeleteItem: (processId: string, itemId: string) => void;
   onApplyTemplate: (processId: string, templateId: string, mode: 'replace' | 'merge') => void;
+  onRecalculateDeadlines?: (processId: string) => void;
   onOpenTemplatesModal?: () => void;
 }
 
@@ -46,6 +49,7 @@ export const ProcessChecklistPanel: React.FC<ProcessChecklistPanelProps> = ({
   onUpdateItem,
   onDeleteItem,
   onApplyTemplate,
+  onRecalculateDeadlines,
   onOpenTemplatesModal,
 }) => {
   const [templates, setTemplates] = useState<ChecklistTemplate[]>(() =>
@@ -182,6 +186,18 @@ export const ProcessChecklistPanel: React.FC<ProcessChecklistPanelProps> = ({
             Substituir lista
           </button>
 
+          {onRecalculateDeadlines && (
+            <button
+              type="button"
+              onClick={() => onRecalculateDeadlines(process.id)}
+              title="Recalcular prazos das tarefas pendentes com base nos deadlines Draft/Carga e ETD/ETA"
+              className="px-2.5 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-sky-300 hover:text-sky-200 border border-sky-700/60 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <CalendarClock className="w-3.5 h-3.5" />
+              <span>Recalcular Prazos</span>
+            </button>
+          )}
+
           {onOpenTemplatesModal && (
             <button
               type="button"
@@ -196,15 +212,15 @@ export const ProcessChecklistPanel: React.FC<ProcessChecklistPanelProps> = ({
 
         {/* Segmented Filter */}
         <div className="flex items-center gap-1 p-1 bg-zinc-950 rounded-lg border border-zinc-800 self-start xl:self-auto">
-          {[
+          {([
             { id: 'ALL', label: `Todas (${totalCount})` },
             { id: 'PENDING', label: `Pendentes (${pendingCount})` },
             { id: 'DONE', label: `Concluídas (${completedCount})` },
-          ].map((tab) => (
+          ] as const).map((tab) => (
             <button
               key={tab.id}
               type="button"
-              onClick={() => setFilterMode(tab.id as any)}
+              onClick={() => setFilterMode(tab.id)}
               className={`px-3 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                 filterMode === tab.id
                   ? 'bg-yellow-400 text-black'
@@ -605,7 +621,9 @@ export const ChecklistTemplatesModal: React.FC<ChecklistTemplatesModalProps> = (
               <label className="block font-bold text-slate-700 mb-1">Modal Vinculado</label>
               <select
                 value={draftModal || 'ALL'}
-                onChange={(e) => setDraftModal(e.target.value as any)}
+                onChange={(e) =>
+                  setDraftModal(e.target.value as TransportModal | 'ALL')
+                }
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-900"
               >
                 <option value="ALL">Todos os Modais</option>

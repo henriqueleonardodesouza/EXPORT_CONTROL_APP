@@ -1,6 +1,7 @@
 import React from 'react';
-import { ExportProcess, Currency } from '../../types/exportProcess';
+import { ExportProcess, Currency, FxRatesSnapshot } from '../../types/exportProcess';
 import { getLocalTodayIso, getProcessAlertInfo } from '../../domain/usecases/exportUseCases';
+import { convertCurrency, DEFAULT_FX_RATES } from '../../domain/usecases/ptaxUseCases';
 import { StatusBadge, IncotermBadge, ModalBadge } from '../common/Badge';
 import { formatIsoToBR } from '../common/DatePickerInput';
 import { diffOperationalCalendarDays } from '../../utils/dateUtils';
@@ -22,10 +23,12 @@ import {
 interface ProcessCardProps {
   process: ExportProcess;
   currency: Currency;
+  fxRates?: FxRatesSnapshot;
   onView: (id: string) => void;
   onEdit: (id: string) => void;
   onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
+  canDelete?: boolean;
   onToggleChecklistItem?: (processId: string, itemId: string) => void;
 }
 
@@ -52,10 +55,12 @@ function getDeadlineStatus(dateStr: string | undefined, status: string) {
 export const ProcessCard: React.FC<ProcessCardProps> = ({
   process,
   currency,
+  fxRates = DEFAULT_FX_RATES,
   onView,
   onEdit,
   onDuplicate,
   onDelete,
+  canDelete = true,
   onToggleChecklistItem,
 }) => {
   const formatMoney = (val: number) => {
@@ -66,6 +71,13 @@ export const ProcessCard: React.FC<ProcessCardProps> = ({
       maximumFractionDigits: 2,
     }).format(val);
   };
+
+  const convertedFob = convertCurrency(
+    process.valorFOB || 0,
+    process.moeda || 'USD',
+    currency,
+    fxRates
+  );
 
   const isMaritime = process.modal === 'MARITIMO';
   const equipmentStr = [
@@ -345,9 +357,14 @@ export const ProcessCard: React.FC<ProcessCardProps> = ({
         <div className="pt-2 border-t border-zinc-800 flex items-center justify-between text-xs">
           <div>
             <p className="text-[10px] font-black text-zinc-400 uppercase tracking-widest">
-              Valor FOB ({process.moeda})
+              Valor FOB ({currency})
             </p>
-            <p className="text-sm font-black text-yellow-400 tabular-nums">{formatMoney(process.valorFOB)}</p>
+            <p className="text-sm font-black text-yellow-400 tabular-nums">{formatMoney(convertedFob)}</p>
+            {process.moeda && process.moeda !== currency && (
+              <p className="text-[10px] font-mono text-zinc-500 tabular-nums">
+                Orig.: {process.moeda} {(process.valorFOB || 0).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+              </p>
+            )}
           </div>
           <div className="flex items-center space-x-3 text-zinc-400">
             <span className="inline-flex items-center gap-1 text-[11px] tabular-nums" title="Arquivos anexados">
@@ -387,13 +404,15 @@ export const ProcessCard: React.FC<ProcessCardProps> = ({
           >
             <Edit3 className="w-3.5 h-3.5" />
           </button>
-          <button
-            onClick={() => onDelete(process.id)}
-            title="Excluir Processo"
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-zinc-800 transition-colors cursor-pointer"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
+          {canDelete && (
+            <button
+              onClick={() => onDelete(process.id)}
+              title="Arquivar Processo na Lixeira"
+              className="p-1.5 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-zinc-800 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -6,6 +6,7 @@ import {
 } from '../../data/repository/UserRepository';
 import { Modal } from '../common/Modal';
 import { PrimaryButton, OutlinedButton } from '../common/Buttons';
+import { getErrorMessage } from '../../utils/errorUtils';
 import {
   Users,
   UserPlus,
@@ -211,8 +212,8 @@ export const UserModal: React.FC<UserModalProps> = ({
         await onUpdateUser(editingUserId, updatePayload);
       }
       setMode('LIST');
-    } catch (err: any) {
-      setFormError(err?.message || 'Não foi possível salvar os dados do usuário.');
+    } catch (err: unknown) {
+      setFormError(getErrorMessage(err, 'Não foi possível salvar os dados do usuário.'));
     } finally {
       setIsSaving(false);
     }

@@ -24,5 +24,6 @@
     "resolveJsonModule": true,
     "types": ["node", "vite/client", "vite-plugin-pwa/client"],
     "noEmit": true
-  }
+  },
+  "exclude": ["node_modules", "dist", "dev-dist"]
 }

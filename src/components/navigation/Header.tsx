@@ -1,7 +1,7 @@
 import React from 'react';
 import { Menu, Search, Users, UserCheck } from 'lucide-react';
 import { NavTab } from './Sidebar';
-import { Currency } from '../../types/exportProcess';
+import { Currency, FxRatesSnapshot } from '../../types/exportProcess';
 import { User } from '../../data/repository/UserRepository';
 import { PWAInstallButton } from '../common/PWAInstallButton';
 
@@ -11,6 +11,7 @@ interface HeaderProps {
   onOpenMobileMenu: () => void;
   selectedCurrency: Currency;
   onCurrencyChange: (currency: Currency) => void;
+  fxRates?: FxRatesSnapshot;
   quickSearchText: string;
   onQuickSearchChange: (text: string) => void;
   activeUser?: User;
@@ -23,6 +24,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenMobileMenu,
   selectedCurrency,
   onCurrencyChange,
+  fxRates,
   quickSearchText,
   onQuickSearchChange,
   activeUser,
@@ -32,6 +34,7 @@ export const Header: React.FC<HeaderProps> = ({
     dashboard: { title: 'Dashboard Executivo', subtitle: 'Visão consolidada das operações de exportação em tempo real' },
     processes: { title: 'Processos de Exportação', subtitle: 'Controle visual em Kanban, cards operacionais e gestão de pendências' },
     pendencies: { title: 'Central de Pendências', subtitle: 'Visão global de todas as tarefas, responsáveis e prazos de todos os processos' },
+    financeiro: { title: 'Financeiro & Câmbio', subtitle: 'Recebíveis por parcela, SML/Contratos bancários e diferença cambial (PTAX BCB)' },
     calendar: { title: 'Calendário Central de Exportações', subtitle: 'Programação unificada de embarques previstos e confirmados, deadlines e atividades' },
     files: { title: 'Central de Arquivos', subtitle: 'Pasta digital por processo com pesquisa rápida por número e categorias' },
     masterdata: { title: 'Cadastro Único', subtitle: 'Base unificada de importadores, produtos, portos, parceiros e responsáveis' },
@@ -94,21 +97,38 @@ export const Header: React.FC<HeaderProps> = ({
 
         <PWAInstallButton variant="header" />
 
-        {/* Currency Switcher */}
-        <div className="flex items-center bg-zinc-900 p-1 rounded-xl border border-zinc-800 text-xs font-bold">
-          {(['USD', 'EUR', 'BRL'] as Currency[]).map((curr) => (
-            <button
-              key={curr}
-              onClick={() => onCurrencyChange(curr)}
-              className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                selectedCurrency === curr
-                  ? 'bg-yellow-400 text-black shadow-xs font-black'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
+        {/* Live PTAX Rate + Currency Switcher */}
+        <div className="flex items-center gap-2">
+          {fxRates && (
+            <div
+              className="hidden xl:flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-[11px] font-mono text-zinc-300 tabular-nums"
+              title={`Cotação BCB (${fxRates.source || 'PTAX'}): USD R$ ${fxRates.usdBrl.toFixed(4)} | EUR R$ ${fxRates.eurBrl.toFixed(4)}`}
             >
-              {curr}
-            </button>
-          ))}
+              <span>
+                USD <strong className="text-yellow-400">R$ {fxRates.usdBrl.toFixed(2).replace('.', ',')}</strong>
+              </span>
+              <span className="text-zinc-600">·</span>
+              <span>
+                EUR <strong className="text-yellow-400">R$ {fxRates.eurBrl.toFixed(2).replace('.', ',')}</strong>
+              </span>
+            </div>
+          )}
+
+          <div className="flex items-center bg-zinc-900 p-1 rounded-xl border border-zinc-800 text-xs font-bold">
+            {(['USD', 'EUR', 'BRL'] as Currency[]).map((curr) => (
+              <button
+                key={curr}
+                onClick={() => onCurrencyChange(curr)}
+                className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                  selectedCurrency === curr
+                    ? 'bg-yellow-400 text-black shadow-xs font-black'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                {curr}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Active User Switcher Chip */}

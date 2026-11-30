@@ -14,7 +14,8 @@ import {
   FolderSearch,
   Database,
   ListChecks,
-  CalendarDays
+  CalendarDays,
+  Landmark
 } from 'lucide-react';
 import { User } from '../../data/repository/UserRepository';
 import { ProTorkLogo } from '../common/ProTorkLogo';
@@ -24,6 +25,7 @@ export type NavTab =
   | 'dashboard' 
   | 'processes' 
   | 'pendencies'
+  | 'financeiro'
   | 'calendar'
   | 'files'
   | 'masterdata'
@@ -76,6 +78,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: ListChecks,
       badge: pendingTasksCount > 0 ? pendingTasksCount : null,
       isAlert: overdueTasksCount > 0,
+    },
+    {
+      id: 'financeiro' as NavTab,
+      label: 'Financeiro & Câmbio',
+      icon: Landmark,
+      badge: null,
     },
     {
       id: 'calendar' as NavTab,

@@ -12,11 +12,13 @@ import {
   ChecklistItem,
   ProcessFileRecord,
   FileCategory,
+  FxRatesSnapshot,
+  ProcessReceivablesInfo,
   STATUS_CONFIGS,
 } from './types/exportProcess';
 import { serverSyncService } from './data/sync/ServerSyncService';
 import { exportProcessRepository } from './data/repository/ExportProcessRepository';
-import { userRepository, User } from './data/repository/UserRepository';
+import { userRepository, User, isComexAdmin } from './data/repository/UserRepository';
 import { importerRepository } from './data/repository/ImporterRepository';
 import { masterDataRepository } from './data/repository/MasterDataRepository';
 import { checklistTemplateRepository } from './data/repository/ChecklistTemplateRepository';
@@ -27,7 +29,10 @@ import {
   DEMO_SEED_PROCESSES,
 } from './data/initialData';
 import { calculateKPIs } from './domain/usecases/exportUseCases';
+import { DEFAULT_FX_RATES } from './domain/usecases/ptaxUseCases';
+import { recalculateChecklistDeadlines } from './domain/usecases/operationalRulesUseCases';
 import { getOperationalTodayIso } from './utils/dateUtils';
+import { getErrorMessage } from './utils/errorUtils';
 import type { ValidatedBackupPayload } from './utils/backupValidation';
 
 import { Splash } from './components/navigation/Splash';
@@ -42,6 +47,8 @@ import { ProcessDetailsScreen } from './components/details/ProcessDetailsScreen'
 import { ProcessFormScreen } from './components/edit/ProcessFormScreen';
 import { FileCenterScreen } from './components/files/FileCenterScreen';
 import { MasterDataScreen } from './components/masterdata/MasterDataScreen';
+import { FinanceiroScreen } from './components/finance/FinanceiroScreen';
+import { ClientPortalScreen } from './components/portal/ClientPortalScreen';
 import { InsightsScreen } from './components/insights/InsightsScreen';
 import { CalculatorScreen } from './components/calculator/CalculatorScreen';
 import { SettingsScreen } from './components/settings/SettingsScreen';
@@ -54,6 +61,12 @@ import { OfflineIndicator } from './components/common/OfflineIndicator';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 
 export default function App() {
+  const portalToken = useMemo(() => {
+    if (typeof window === 'undefined') return null;
+    const token = new URLSearchParams(window.location.search).get('portal');
+    return token && token.trim() ? token.trim() : null;
+  }, []);
+
   const [showSplash, setShowSplash] = useState(true);
   const [authReady, setAuthReady] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
@@ -62,6 +75,7 @@ export default function App() {
   const [selectedProcessId, setSelectedProcessId] = useState<string | null>(null);
   const [processes, setProcesses] = useState<ExportProcess[]>([]);
   const [currency, setCurrency] = useState<Currency>('USD');
+  const [fxRates, setFxRates] = useState<FxRatesSnapshot>(DEFAULT_FX_RATES);
   const [quickSearchText, setQuickSearchText] = useState('');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -135,10 +149,10 @@ export default function App() {
         if (sessionUser) {
           try {
             await startWorkspaceSync(sessionUser);
-          } catch (err: any) {
+          } catch (err: unknown) {
             if (!mounted) return;
             setAuthError(
-              err?.message || 'Erro ao conectar com o banco de dados do servidor.'
+              getErrorMessage(err, 'Erro ao conectar com o banco de dados do servidor.')
             );
             setIsAuthenticated(false);
           }
@@ -160,10 +174,29 @@ export default function App() {
     };
   }, [startWorkspaceSync, showToast]);
 
-  // Calculate KPIs in real-time using Domain UseCase
+  // Fetch BCB PTAX rates for multi-currency conversion
+  useEffect(() => {
+    if (portalToken) return;
+    let active = true;
+    serverSyncService
+      .fetchLatestPtax()
+      .then((snap) => {
+        if (active && snap && snap.usdBrl > 0) {
+          setFxRates(snap);
+        }
+      })
+      .catch(() => {
+        // fallback already initialized in DEFAULT_FX_RATES
+      });
+    return () => {
+      active = false;
+    };
+  }, [portalToken]);
+
+  // Calculate KPIs in real-time using Domain UseCase (with real FX normalization)
   const kpis = useMemo(() => {
-    return calculateKPIs(processes);
-  }, [processes]);
+    return calculateKPIs(processes, currency, fxRates);
+  }, [processes, currency, fxRates]);
 
   const globalTaskCounts = useMemo(() => {
     const todayStr = getOperationalTodayIso();
@@ -206,12 +239,18 @@ export default function App() {
       showToast('success', `Processo ${duplicated.id} duplicado com sucesso!`);
       setSelectedProcessId(duplicated.id);
       setActiveTab('details');
-    } catch (err: any) {
-      showToast('error', `Falha ao duplicar: ${err.message}`);
+    } catch (err: unknown) {
+      showToast('error', `Falha ao duplicar: ${getErrorMessage(err)}`);
     }
   };
 
+  const isAdmin = isComexAdmin(activeUser);
+
   const handleDeleteRequest = (id: string) => {
+    if (!isAdmin) {
+      showToast('error', 'Somente o Administrador Comex pode arquivar ou excluir processos.');
+      return;
+    }
     setDeleteDialog({ isOpen: true, processId: id });
   };
 
@@ -221,16 +260,19 @@ export default function App() {
     try {
       const success = await exportProcessRepository.delete(deleteDialog.processId);
       if (success) {
-        showToast('success', `Processo ${processToDelete?.id || ''} excluído com sucesso.`);
+        showToast(
+          'success',
+          `Processo ${processToDelete?.id || ''} movido para a lixeira (arquivos preservados).`
+        );
         if (selectedProcessId === deleteDialog.processId) {
           setSelectedProcessId(null);
           setActiveTab('processes');
         }
       } else {
-        showToast('error', 'Processo não encontrado para exclusão.');
+        showToast('error', 'Processo não encontrado para arquivamento.');
       }
-    } catch (err: any) {
-      showToast('error', err?.message || 'Erro ao excluir o processo no servidor.');
+    } catch (err: unknown) {
+      showToast('error', getErrorMessage(err, 'Erro ao arquivar o processo no servidor.'));
     } finally {
       setDeleteDialog({ isOpen: false, processId: null });
     }
@@ -241,8 +283,8 @@ export default function App() {
       await exportProcessRepository.updateStatus(id, newStatus, activeUser.name, note);
       const label = STATUS_CONFIGS[newStatus]?.label || newStatus;
       showToast('success', `Processo ${id} movido para "${label}".`);
-    } catch (err: any) {
-      showToast('error', `Erro ao atualizar status: ${err.message}`);
+    } catch (err: unknown) {
+      showToast('error', `Erro ao atualizar status: ${getErrorMessage(err)}`);
     }
   };
 
@@ -257,8 +299,8 @@ export default function App() {
   const handleToggleChecklistItem = async (processId: string, itemId: string) => {
     try {
       await exportProcessRepository.toggleChecklistItem(processId, itemId, activeUser.name);
-    } catch (err: any) {
-      showToast('error', `Erro ao atualizar tarefa: ${err.message}`);
+    } catch (err: unknown) {
+      showToast('error', `Erro ao atualizar tarefa: ${getErrorMessage(err)}`);
     }
   };
 
@@ -266,8 +308,8 @@ export default function App() {
     try {
       await exportProcessRepository.addChecklistItem(processId, { title }, activeUser.name);
       showToast('success', `Pendência "${title}" adicionada ao processo ${processId}.`);
-    } catch (err: any) {
-      showToast('error', `Erro ao adicionar tarefa: ${err.message}`);
+    } catch (err: unknown) {
+      showToast('error', `Erro ao adicionar tarefa: ${getErrorMessage(err)}`);
     }
   };
 
@@ -278,8 +320,8 @@ export default function App() {
     try {
       await exportProcessRepository.addChecklistItem(processId, item, activeUser.name);
       showToast('success', `Tarefa "${item.title}" adicionada ao checklist.`);
-    } catch (err: any) {
-      showToast('error', `Erro ao adicionar tarefa: ${err.message}`);
+    } catch (err: unknown) {
+      showToast('error', `Erro ao adicionar tarefa: ${getErrorMessage(err)}`);
     }
   };
 
@@ -290,8 +332,8 @@ export default function App() {
   ) => {
     try {
       await exportProcessRepository.updateChecklistItem(processId, itemId, patch, activeUser.name);
-    } catch (err: any) {
-      showToast('error', `Erro ao atualizar tarefa: ${err.message}`);
+    } catch (err: unknown) {
+      showToast('error', `Erro ao atualizar tarefa: ${getErrorMessage(err)}`);
     }
   };
 
@@ -299,8 +341,8 @@ export default function App() {
     try {
       await exportProcessRepository.deleteChecklistItem(processId, itemId, activeUser.name);
       showToast('info', 'Tarefa removida do checklist.');
-    } catch (err: any) {
-      showToast('error', `Erro ao excluir tarefa: ${err.message}`);
+    } catch (err: unknown) {
+      showToast('error', `Erro ao excluir tarefa: ${getErrorMessage(err)}`);
     }
   };
 
@@ -317,8 +359,68 @@ export default function App() {
         activeUser.name
       );
       showToast('success', 'Modelo de checklist aplicado ao processo.');
-    } catch (err: any) {
-      showToast('error', `Erro ao aplicar modelo: ${err.message}`);
+    } catch (err: unknown) {
+      showToast('error', `Erro ao aplicar modelo: ${getErrorMessage(err)}`);
+    }
+  };
+
+  const handleRecalculateChecklistDeadlines = async (processId: string) => {
+    try {
+      const proc = exportProcessRepository.getById(processId);
+      if (!proc) return;
+      const recalculated = recalculateChecklistDeadlines(proc.checklist || [], {
+        embarque: proc.embarque,
+        previsao: proc.previsao,
+        etd: proc.etd,
+        eta: proc.eta,
+        dataNf: proc.dataNf,
+        deadlineDraft: proc.deadlineDraft,
+        deadlineCarga: proc.deadlineCarga,
+        previsaoEmbarque: proc.previsaoEmbarque,
+      });
+      await exportProcessRepository.replaceChecklist(
+        processId,
+        recalculated,
+        activeUser.name,
+        'Prazos do checklist recalculados automaticamente com base nos deadlines do processo'
+      );
+      showToast('success', 'Prazos das tarefas pendentes recalculados com base nos deadlines!');
+    } catch (err: unknown) {
+      showToast('error', `Erro ao recalcular prazos: ${getErrorMessage(err)}`);
+    }
+  };
+
+  const handleUpdateRecebimento = async (
+    processId: string,
+    recebimento: ProcessReceivablesInfo
+  ) => {
+    try {
+      await exportProcessRepository.updateProcessPatch(
+        processId,
+        { recebimento },
+        activeUser.name,
+        'Recebimento & Câmbio atualizado'
+      );
+      showToast('success', `Parcelas e câmbio de ${processId} atualizados com sucesso.`);
+    } catch (err: unknown) {
+      showToast('error', `Erro ao atualizar recebimento: ${getErrorMessage(err)}`);
+    }
+  };
+
+  const handleUpdateProcessPatch = async (
+    processId: string,
+    patch: Partial<ExportProcess>,
+    timelineNote?: string
+  ) => {
+    try {
+      await exportProcessRepository.updateProcessPatch(
+        processId,
+        patch,
+        activeUser.name,
+        timelineNote
+      );
+    } catch (err: unknown) {
+      showToast('error', `Erro ao atualizar processo: ${getErrorMessage(err)}`);
     }
   };
 
@@ -326,8 +428,8 @@ export default function App() {
     try {
       await exportProcessRepository.addProcessFile(processId, fileRecord, activeUser.name);
       showToast('success', `Arquivo "${fileRecord.name}" salvo na pasta ${fileRecord.category}.`);
-    } catch (err: any) {
-      showToast('error', `Erro ao anexar arquivo: ${err.message}`);
+    } catch (err: unknown) {
+      showToast('error', `Erro ao anexar arquivo: ${getErrorMessage(err)}`);
     }
   };
 
@@ -344,8 +446,8 @@ export default function App() {
         activeUser.name
       );
       showToast('info', `Arquivo movido para a pasta ${category}.`);
-    } catch (err: any) {
-      showToast('error', `Erro ao mover arquivo: ${err.message}`);
+    } catch (err: unknown) {
+      showToast('error', `Erro ao mover arquivo: ${getErrorMessage(err)}`);
     }
   };
 
@@ -357,8 +459,8 @@ export default function App() {
     try {
       await exportProcessRepository.updateProcessFile(processId, fileId, patch, activeUser.name);
       showToast('success', 'Metadados do documento atualizados.');
-    } catch (err: any) {
-      showToast('error', `Erro ao atualizar documento: ${err.message}`);
+    } catch (err: unknown) {
+      showToast('error', `Erro ao atualizar documento: ${getErrorMessage(err)}`);
     }
   };
 
@@ -378,8 +480,8 @@ export default function App() {
         'success',
         `Nova versão de "${newFile.name}" registrada; anterior marcada como substituída.`
       );
-    } catch (err: any) {
-      showToast('error', `Erro ao substituir versão: ${err.message}`);
+    } catch (err: unknown) {
+      showToast('error', `Erro ao substituir versão: ${getErrorMessage(err)}`);
     }
   };
 
@@ -387,8 +489,8 @@ export default function App() {
     try {
       await exportProcessRepository.deleteProcessFile(processId, fileId, activeUser.name);
       showToast('info', 'Arquivo removido da pasta do processo.');
-    } catch (err: any) {
-      showToast('error', `Erro ao excluir arquivo: ${err.message}`);
+    } catch (err: unknown) {
+      showToast('error', `Erro ao excluir arquivo: ${getErrorMessage(err)}`);
     }
   };
 
@@ -402,8 +504,8 @@ export default function App() {
         atualizadoPor: activeUser.name,
       });
       showToast('success', `Proforma salva no processo ${processId}.`);
-    } catch (err: any) {
-      showToast('error', `Erro ao salvar Proforma: ${err.message}`);
+    } catch (err: unknown) {
+      showToast('error', `Erro ao salvar Proforma: ${getErrorMessage(err)}`);
     }
   };
 
@@ -440,8 +542,8 @@ export default function App() {
         setSelectedProcessId(created.id);
         setActiveTab('details');
       }
-    } catch (err: any) {
-      showToast('error', `Erro ao salvar processo: ${err.message}`);
+    } catch (err: unknown) {
+      showToast('error', `Erro ao salvar processo: ${getErrorMessage(err)}`);
     }
   };
 
@@ -449,8 +551,8 @@ export default function App() {
     try {
       await exportProcessRepository.resetToSeedData();
       showToast('info', 'Base de demonstração restaurada com sucesso.');
-    } catch (err: any) {
-      showToast('error', err?.message || 'Não foi possível restaurar os dados de exemplo.');
+    } catch (err: unknown) {
+      showToast('error', getErrorMessage(err, 'Não foi possível restaurar os dados de exemplo.'));
       throw err;
     }
   };
@@ -487,8 +589,8 @@ export default function App() {
           ? `Base substituída com ${validated.summary.validCount} processo(s) restaurado(s)!`
           : `Backup mesclado: ${validated.summary.validCount} processo(s) sincronizado(s)!`
       );
-    } catch (err: any) {
-      showToast('error', err?.message || 'Erro ao aplicar restauração de backup.');
+    } catch (err: unknown) {
+      showToast('error', getErrorMessage(err, 'Erro ao aplicar restauração de backup.'));
       throw err;
     }
   };
@@ -504,8 +606,8 @@ export default function App() {
     try {
       const created = await userRepository.createUser(newUser);
       showToast('success', `Usuário ${created.name} cadastrado com sucesso!`);
-    } catch (err: any) {
-      showToast('error', err.message);
+    } catch (err: unknown) {
+      showToast('error', getErrorMessage(err));
       throw err;
     }
   };
@@ -514,8 +616,8 @@ export default function App() {
     try {
       const updated = await userRepository.updateUser(userId, data);
       showToast('success', `Dados do usuário ${updated.name} atualizados com sucesso!`);
-    } catch (err: any) {
-      showToast('error', err.message);
+    } catch (err: unknown) {
+      showToast('error', getErrorMessage(err));
       throw err;
     }
   };
@@ -524,8 +626,8 @@ export default function App() {
     try {
       await userRepository.deleteUser(userId);
       showToast('info', 'Usuário removido do sistema.');
-    } catch (err: any) {
-      showToast('error', err.message);
+    } catch (err: unknown) {
+      showToast('error', getErrorMessage(err));
     }
   };
 
@@ -540,6 +642,14 @@ export default function App() {
     setSelectedProcessId(null);
     setActiveTab('dashboard');
   };
+
+  if (portalToken) {
+    return (
+      <ErrorBoundary>
+        <ClientPortalScreen token={portalToken} />
+      </ErrorBoundary>
+    );
+  }
 
   if (showSplash || !authReady) {
     return <Splash onFinish={() => setShowSplash(false)} />;
@@ -588,6 +698,7 @@ export default function App() {
             onOpenMobileMenu={() => setIsMobileMenuOpen(true)}
             selectedCurrency={currency}
             onCurrencyChange={setCurrency}
+            fxRates={fxRates}
             quickSearchText={quickSearchText}
             onQuickSearchChange={setQuickSearchText}
             activeUser={activeUser}
@@ -601,6 +712,7 @@ export default function App() {
                 processes={processes}
                 kpis={kpis}
                 currency={currency}
+                fxRates={fxRates}
                 onViewProcess={handleViewProcess}
                 onNewProcess={() => setActiveTab('new')}
                 onViewAllProcesses={() => setActiveTab('processes')}
@@ -612,11 +724,13 @@ export default function App() {
               <ProcessListScreen
                 processes={processes}
                 currency={currency}
+                fxRates={fxRates}
                 initialSearchText={quickSearchText}
                 onViewProcess={handleViewProcess}
                 onEditProcess={handleEditProcess}
                 onDuplicateProcess={handleDuplicateProcess}
                 onDeleteProcess={handleDeleteRequest}
+                canDeleteProcess={isAdmin}
                 onNewProcess={() => setActiveTab('new')}
                 onMoveStatus={handleMoveStatus}
                 onToggleChecklistItem={handleToggleChecklistItem}
@@ -633,6 +747,15 @@ export default function App() {
                 onToggleChecklistItem={handleToggleChecklistItem}
                 onUpdateChecklistItem={handleUpdateChecklistItem}
                 onAddChecklistItem={handleAddChecklistItem}
+              />
+            )}
+
+            {activeTab === 'financeiro' && (
+              <FinanceiroScreen
+                processes={processes}
+                fxRates={fxRates}
+                onViewProcess={handleViewProcess}
+                onUpdateRecebimento={handleUpdateRecebimento}
               />
             )}
 
@@ -664,17 +787,21 @@ export default function App() {
               <ProcessDetailsScreen
                 process={activeProcess}
                 currency={currency}
+                fxRates={fxRates}
                 activeUserName={activeUser.name}
                 onBack={() => setActiveTab('processes')}
                 onEdit={handleEditProcess}
                 onDuplicate={handleDuplicateProcess}
                 onDelete={handleDeleteRequest}
+                canDelete={isAdmin}
                 onUpdateStatus={handleUpdateStatus}
                 onToggleChecklistItem={handleToggleChecklistItem}
                 onAddChecklistItem={handleAddChecklistItem}
                 onUpdateChecklistItem={handleUpdateChecklistItem}
                 onDeleteChecklistItem={handleDeleteChecklistItem}
                 onApplyChecklistTemplate={handleApplyChecklistTemplate}
+                onRecalculateChecklistDeadlines={handleRecalculateChecklistDeadlines}
+                onUpdateProcessPatch={handleUpdateProcessPatch}
                 onAddProcessFile={handleAddProcessFile}
                 onUpdateProcessFileCategory={handleUpdateProcessFileCategory}
                 onUpdateProcessFile={handleUpdateProcessFile}
@@ -706,7 +833,13 @@ export default function App() {
             )}
 
             {activeTab === 'insights' && (
-              <InsightsScreen processes={processes} kpis={kpis} currency={currency} />
+              <InsightsScreen
+                processes={processes}
+                kpis={kpis}
+                currency={currency}
+                fxRates={fxRates}
+                onViewProcess={handleViewProcess}
+              />
             )}
 
             {activeTab === 'calculator' && <CalculatorScreen />}
@@ -720,6 +853,7 @@ export default function App() {
                 onExportJSON={handleExportJSON}
                 onImportBackup={handleImportBackup}
                 activeUser={activeUser}
+                onNotify={showToast}
               />
             )}
           </main>
@@ -737,12 +871,12 @@ export default function App() {
           onLogout={handleLogout}
         />
 
-        {/* Delete Confirmation Modal Dialog */}
+        {/* Archive to Trash Confirmation Modal Dialog */}
         <ConfirmDialog
           isOpen={deleteDialog.isOpen}
-          title="Excluir Processo de Exportação?"
-          message={`Tem certeza que deseja excluir permanentemente o processo ${deleteDialog.processId}? Esta ação removerá os dados do banco de dados e não pode ser desfeita.`}
-          confirmLabel="Sim, Excluir"
+          title="Arquivar Processo na Lixeira?"
+          message={`O processo ${deleteDialog.processId} e todos os seus documentos anexados serão movidos para a Lixeira. Somente o Administrador Comex poderá restaurar ou excluir definitivamente em Configurações.`}
+          confirmLabel="Sim, Arquivar na Lixeira"
           cancelLabel="Cancelar"
           variant="danger"
           onConfirm={() => void handleConfirmDelete()}
